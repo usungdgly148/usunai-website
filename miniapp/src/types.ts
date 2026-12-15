@@ -222,6 +222,11 @@ export interface UserProfile {
   expired: boolean;
   provider?: string;
   status?: string;
+  /**
+   * 账号是否被停用（AI 消耗权限门禁）：由服务端 plan-access.isUserDisabled 算出下发。
+   * 前端只用它做提交前预判，status 仅作老服务端兜底；服务端 403 才是权威结果。
+   */
+  disabled?: boolean;
   hasPassword?: boolean;
   /**
    * 能否使用「VIP 专享」的智能体/工作流：只有生效中的、非试用的更高档套餐才为 true。

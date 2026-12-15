@@ -5,6 +5,7 @@ import {
   ImagePlus, KeyRound, Loader2, Monitor, RefreshCw, Sparkles, Wand2, X, ZoomIn,
 } from 'lucide-react';
 import { useStore } from '../store.jsx';
+import { USER_DISABLED_CODE, USER_DISABLED_MESSAGE, isUserDisabled, isUserDisabledError, showUserDisabledAlert } from '../user-disabled.js';
 import { apiFetch } from '../authFetch.js';
 import RefImagePicker, { MAX_REF_IMAGES, toApiImages } from '../RefImagePicker.jsx';
 import InspirationPlaza from '../InspirationPlaza.jsx';
@@ -302,6 +303,8 @@ export default function ImageGen() {
   const generate = async () => {
     const text = prompt.trim();
     if (!text) { setError('请先描述你想要的画面'); promptRef.current?.focus(); return; }
+    // 账号停用：生图按张扣算力，必须在请求上游前拦，且不弹充值窗。
+    if (isUserDisabled(user)) { showUserDisabledAlert(); setError(USER_DISABLED_MESSAGE); return; }
     setBusy(true);
     setError('');
     setResult(null);
@@ -328,6 +331,13 @@ export default function ImageGen() {
       // 401：登录态失效，apiFetch 已清 token，交给上层跳登录（这里只给一句人话）
       if (res.status === 401) { setError('登录已失效，请重新登录后再试'); return; }
 
+      // 403 / USER_DISABLED：停用账号保留查询权限，但没有 AI 消耗权限，不引导充值。
+      if (res.status === 403 && data.code === USER_DISABLED_CODE) {
+        showUserDisabledAlert();
+        setError(USER_DISABLED_MESSAGE);
+        return;
+      }
+
       // 402 / POINTS_INSUFFICIENT：服务端连上游都没调，直接引导充值
       if (res.status === 402 || data.code === 'POINTS_INSUFFICIENT') {
         setError('算力不足，本次未生成，也没有扣除任何算力。');
@@ -340,6 +350,11 @@ export default function ImageGen() {
       // 扣点后立刻刷新余额，避免页面还显示旧数字
       refreshCurrentUserCompute?.();
     } catch (e) {
+      if (isUserDisabledError(e)) {
+        showUserDisabledAlert();
+        setError(USER_DISABLED_MESSAGE);
+        return;
+      }
       setError(String(e.message || e));
     } finally {
       setBusy(false);

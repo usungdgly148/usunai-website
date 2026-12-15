@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { Play, Upload, Bot, Clock, AlertCircle, Copy, RotateCcw, CheckCircle2, Image as ImageIcon, Video, FileText, Sparkles, PlusSquare, Download, X } from 'lucide-react';
 import { useStore, getUserPlanStatus } from '../store.jsx';
+import { USER_DISABLED_MESSAGE, isUserDisabled, isUserDisabledError, showUserDisabledAlert } from '../user-disabled.js';
 import { InfoCard, Drawer, SubHeader, RequireLoginModal, Toast, timeAgo } from '../innerUI.jsx';
 import { runWorkflow, uploadCozeFile } from '../cozeApi.js';
 import { extractResultMedia, classifyAsset, resolveAssetCategory, ASSET_TYPE_NAMES, SOURCE_TYPE_NAMES } from '../assetUtils.js';
@@ -1027,6 +1028,8 @@ export default function Workflow() {
     const missing = enabled.filter((f) => f.required && (formData[f.key] === undefined || formData[f.key] === '' || formData[f.key] === null));
     if (missing.length) { setRunErr(`请填写：${missing.map((f) => f.label).join('、')}`); return; }
     if (!user) { setShowLogin(true); return; }
+    // 账号停用：工作流运行消耗算力，必须先于套餐/算力引导拦截。
+    if (isUserDisabled(user)) { showUserDisabledAlert(); return; }
     // 套餐有效期拦截：已绑定套餐且已到期 → 完全阻断并弹充值窗（剩余算力保留，需续费才能继续）
     const plan = getUserPlanStatus(user);
     if (plan.expired) { setRunErr(''); openRechargeModal(plan.validTo); return; }
@@ -1126,6 +1129,11 @@ export default function Workflow() {
       });
       showToast('已生成 · 可复制使用');
     } catch (e) {
+      if (isUserDisabledError(e)) {
+        showUserDisabledAlert();
+        setRunErr(USER_DISABLED_MESSAGE);
+        return;
+      }
       setRunErr(String(e.message || e));
     } finally {
       setRunning(false);

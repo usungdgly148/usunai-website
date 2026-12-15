@@ -2,6 +2,7 @@ import { createContext, useContext, useState, useEffect, useCallback, useRef } f
 import { MOCK_AGENTS, MOCK_WORKFLOWS, MOCK_CATEGORIES, MOCK_CATEGORY_GROUPS, MOCK_ORDERS, MOCK_COMPUTES, MOCK_ADMIN_USERS, MOCK_COMPUTE_PACKAGES, MOCK_ADMIN_ACCOUNTS, MOCK_OPERATION_LOGS, MOCK_BANNERS, MOCK_RECOMMENDED, MOCK_ASSETS } from './mock.js';
 import { tryWriteSingleKey, writeAdminSingleKey } from './singleKeySync.js';
 import { apiFetch, adminFetch, getToken, setToken, clearToken, getAdminToken, setAdminToken, clearAdminToken } from './authFetch.js';
+import { isUserDisabled } from './user-disabled.js';
 
 function safeLocalStorageSet(key, value) {
   try {
@@ -624,6 +625,9 @@ export function StoreProvider({ children }) {
     if (latest.planValidFrom !== undefined && latest.planValidFrom !== user.planValidFrom) patch.planValidFrom = latest.planValidFrom;
     if (latest.planValidDays !== undefined && latest.planValidDays !== user.planValidDays) patch.planValidDays = latest.planValidDays;
     if (latest.membership !== undefined) patch.membership = latest.membership;
+    // 账号停用：后台切换状态后前台登录态要同步，AI 入口才会当场弹出统一提示。
+    if (latest.status !== undefined && latest.status !== user.status) patch.status = latest.status;
+    if (latest.status !== undefined && isUserDisabled(latest) !== isUserDisabled(user)) patch.disabled = isUserDisabled(latest);
     if (Object.keys(patch).length > 0) setUser(prev => prev ? { ...prev, ...patch } : prev);
   }, [adminUsers]);
   const [history, setHistory] = useState(() => {
@@ -1047,6 +1051,8 @@ export function StoreProvider({ children }) {
         if (rec.planValidFrom !== undefined) merged.planValidFrom = rec.planValidFrom;
         if (rec.planValidDays !== undefined) merged.planValidDays = rec.planValidDays;
         if (rec.membership !== undefined) merged.membership = rec.membership;
+        if (rec.status !== undefined) merged.status = rec.status;
+        if (rec.status !== undefined) merged.disabled = isUserDisabled(rec);
         if (rec.name) merged.name = rec.name;
         if (rec.avatar !== undefined) merged.avatar = rec.avatar;
         if (rec.phone) merged.phone = rec.phone;

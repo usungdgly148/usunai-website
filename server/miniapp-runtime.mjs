@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { errorEnvelope, requestIdFor, sendJson, successEnvelope } from './miniapp-api.mjs';
-import { PHONE_BIND_REQUIRED_CODE, VIP_REQUIRED_CODE, hasPhoneBound, hasVipAccess, phoneBindRequiredMessage, vipRequiredMessage } from './plan-access.mjs';
+import { PHONE_BIND_REQUIRED_CODE, USER_DISABLED_CODE, USER_DISABLED_MESSAGE, VIP_REQUIRED_CODE, hasPhoneBound, hasVipAccess, isUserDisabled, phoneBindRequiredMessage, vipRequiredMessage } from './plan-access.mjs';
 import { recordMiniappMetric } from './miniapp-observability.mjs';
 import { isNativePlatform } from './native-platforms.mjs';
 
@@ -34,6 +34,25 @@ async function hasPhoneBoundForUser(deps, userId) {
   if (!uid) return false;
   // ⚠️ 认 reg_.phone，**不能**读身份的 bindingState（那个语义是「有没有绑到已有网站账号」）。
   return hasPhoneBound(await KV.kvGet('reg_' + uid));
+}
+
+/**
+ * 账号停用门禁（小程序运行层）：判据唯一实现在 server/plan-access.mjs 的 isUserDisabled。
+ *
+ * 必须放在手机号 / VIP 门禁之前 —— 停用用户点对话或工作流时，先看到的必须是
+ * 「该账号已被停用，如需开通，请联系客服」，而不是「请先绑定手机号」或「去升级」。
+ * 只查 user_<id>：后台「用户管理」禁用写的就是这条记录；reg_ 可能还是老 status，
+ * 以 user_ 为准才能和网页端 /api/coze/* 的闸门口径完全一致。
+ *
+ * 依赖缺失时返回 false（放行）：与手机号/VIP 门禁的失败姿态一致，
+ * 一次 KV 抖动不该把正常用户全挡在门外；真正的权威闸门仍在 server/index.mjs。
+ */
+async function isDisabledForUser(deps, userId) {
+  const { KV, sanitizeId } = deps;
+  if (!KV || !sanitizeId) return false;
+  const uid = sanitizeId(String(userId || ''));
+  if (!uid) return false;
+  return isUserDisabled(await KV.kvGet('user_' + uid));
 }
 
 function miniappUser(req, res, requestId, { getSession, isAdminSession }) {
@@ -208,6 +227,11 @@ export async function handleMiniappRuntime(req, res, url, deps) {
     if (chatMatch && req.method === 'POST') {
       const metricStartedAt = Date.now();
       let firstTokenMs = null;
+      // 账号停用门禁必须最先判：统一 403 USER_DISABLED，不让手机号 / VIP 预判抢先弹窗。
+      if (await isDisabledForUser(deps, userId)) {
+        sendJson(res, 403, errorEnvelope(USER_DISABLED_CODE, USER_DISABLED_MESSAGE, requestId), requestId);
+        return true;
+      }
       const agentId = decodeURIComponent(chatMatch[1]);
       const agent = loadPublishedAgent(deps.getAgents, agentId);
       if (!agent) {
@@ -289,6 +313,11 @@ export async function handleMiniappRuntime(req, res, url, deps) {
 
     const submitMatch = path.match(/^\/api\/miniapp\/v1\/workflows\/([^/]+)\/tasks$/);
     if (submitMatch && req.method === 'POST') {
+      // 与 chat 同一口径：停用检查排在手机号 / VIP / 幂等键之前，先给统一文案。
+      if (await isDisabledForUser(deps, userId)) {
+        sendJson(res, 403, errorEnvelope(USER_DISABLED_CODE, USER_DISABLED_MESSAGE, requestId), requestId);
+        return true;
+      }
       const workflowId = decodeURIComponent(submitMatch[1]);
       const workflow = await loadPublishedWorkflow(deps.KV, workflowId);
       if (!workflow) {

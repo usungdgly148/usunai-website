@@ -17,7 +17,7 @@ import * as KV from './kv-local.js';
 import nodemailer from 'nodemailer';
 import sharp from 'sharp';
 import { resolveMaxPlanValidity } from './plan-validity.mjs';
-import { hasVipAccess, isTrialPackage, vipRequiredMessage } from './plan-access.mjs';
+import { hasVipAccess, isTrialPackage, isUserDisabled, USER_DISABLED_CODE, USER_DISABLED_MESSAGE, vipRequiredMessage } from './plan-access.mjs';
 import { PAY_CONFIG_KV_KEY } from './wechat-pay.mjs';
 import {
   VIRTUAL_PAY,
@@ -2029,6 +2029,9 @@ async function syncUserFromRegKeepFields(userId, reg) {
   const safe = sanitizeIdSafe(userId);
   const cur = await KV.kvGet('user_' + safe) || {};
   const fromReg = toSafeUser(reg); // 剥 password 加 hasPassword
+  // 账号停用状态只由后台「用户管理」写 user_<id>，reg_<id> 往往还留着 active。
+  // 改密 / 重置密码走这里时不能让 reg 的旧 status 把停用状态洗回 active。
+  if (isUserDisabled(cur)) fromReg.status = cur.status;
   // cur 字段保留（avatar/points/balance/membership/planValidDays/planValidFrom 等），fromReg 覆盖认证字段
   await KV.kvPut('user_' + safe, { ...cur, ...fromReg });
 }
@@ -2084,6 +2087,30 @@ function rejectVipRequired(res, name) {
   res.statusCode = 403;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify({ ok: false, error: vipRequiredMessage(name) }));
+}
+
+/**
+ * 账号停用门禁的拒绝出口（网页端 / 小程序代理共用）。
+ * 与 VIP / 手机号门禁同层：回 403 JSON，前端 cozeApi 读 body.error 抛给用户；
+ * 小程序运行接口代理本路由时也会把 403 + code 原样透传，按码弹同一份文案。
+ */
+function rejectUserDisabled(res) {
+  res.statusCode = 403;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify({ ok: false, code: USER_DISABLED_CODE, error: USER_DISABLED_MESSAGE }));
+}
+
+/**
+ * 消耗 AI 算力前统一检查账号是否被停用。
+ * 只认 user_<id>（后台「用户管理」写 here），管理员会话已在 requireUser 被拒，不会走到这里。
+ * @returns true = 已拦截并回包；false = 放行
+ */
+async function rejectIfUserDisabled(req, res, session) {
+  if (!session || session.role === 'admin') return false;
+  const user = await KV.kvGet('user_' + sanitizeIdSafe(session.userId));
+  if (!isUserDisabled(user)) return false;
+  rejectUserDisabled(res);
+  return true;
 }
 
 // ============ 手机号注册/登录辅助（2026-08-03）============
@@ -3361,6 +3388,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/image-gen' && req.method === 'POST') {
       const session = requireUser(req, res, '未登录，无法生成图片');
       if (!session) return;
+      // 账号停用门禁：必须在解析参考图 / 扣费之前拦，且不能扣任何算力。
+      if (await rejectIfUserDisabled(req, res, session)) return;
       // 与后台页同理：带参考图的请求体必然超过全局 1MB 上限。
       const body = await readBody(req, IMAGE_REF_BODY_LIMIT);
       const requestId = (String(body.requestId || '').trim() || `img_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`).slice(0, 80);
@@ -3498,6 +3527,8 @@ const server = http.createServer(async (req, res) => {
       // 2026-08-03 商用安全：对话消耗 AI 算力，必须登录（前端 requireLogin 已拦截，这里后端兜底）
       const session = requireUser(req, res, '未登录，无法使用智能体');
       if (!session) return;
+      // 账号停用门禁：联网扣费前统一拦，小程序 /agents/:id/chat 代理本路由同样生效。
+      if (await rejectIfUserDisabled(req, res, session)) return;
       const body = await readBody(req, 35 * 1024 * 1024);
       const cfg = agents[body.agentId];
       if (!cfg) {
@@ -4173,6 +4204,8 @@ const server = http.createServer(async (req, res) => {
       // 2026-08-03 商用安全：工作流运行消耗 AI 算力，必须登录
       const session = requireUser(req, res, '未登录，无法运行工作流');
       if (!session) return;
+      // 账号停用门禁：小程序 /workflows/:id/tasks 也代理到本路由，两端同一道闸。
+      if (await rejectIfUserDisabled(req, res, session)) return;
       const runtime = await resolveWorkflowRuntime(body);
       if (!runtime) { res.statusCode = 404; emitSSEError(res, '工作流不存在或未发布。'); return; }
       const workflowCost = Math.max(1, Number(runtime.priceRate) || 1);
@@ -5074,7 +5107,9 @@ const server = http.createServer(async (req, res) => {
       const rec = await KV.kvGet('user_' + sanitizeIdSafe(s.userId));
       const reg = await KV.kvGet('reg_' + sanitizeIdSafe(s.userId));
       const merged = reg || rec ? { ...(reg || {}), ...(rec || {}) } : null;
-      res.end(JSON.stringify({ ok: true, user: toSafeUser(merged) || { id: s.userId }, role: 'user' }));
+      const safeUser = toSafeUser(merged) || { id: s.userId };
+      // 前端预检只读这个布尔值，不再自己猜 status 字符串；判定口径同 AI 消耗闸门。
+      res.end(JSON.stringify({ ok: true, user: { ...safeUser, disabled: isUserDisabled(merged) }, role: 'user' }));
       return;
     }
     // 2026-08-04：admin 专属 /me：返回 admin user 对象（前端 admin 页面初始化用）

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { Send, Square, Bot, Sparkles, ChevronRight, ChevronDown, Copy, RefreshCw, PlusSquare, Plus, Paperclip, Zap } from 'lucide-react';
 import { useStore, getUserPlanStatus } from '../store.jsx';
+import { USER_DISABLED_MESSAGE, isUserDisabled, isUserDisabledError, showUserDisabledAlert } from '../user-disabled.js';
 import { chatWithAgent } from '../cozeApi.js';
 import { tryUploadToBlob } from '../blobUpload.js';
 import { HistoryPanel, InfoCard, Drawer, SubHeader, RequireLoginModal, Toast, getSuggestions } from '../innerUI.jsx';
@@ -464,6 +465,8 @@ export default function Chat() {
     const atts = attachments;
     if ((!text && atts.length === 0) || streaming) return;
     if (!user) { setShowLogin(true); return; }
+    // 账号停用：仅剥夺 AI 消耗权限，查询功能不受影响；弹窗文案与服务端 403 完全一致。
+    if (isUserDisabled(user)) { showUserDisabledAlert(); return; }
     // 套餐有效期拦截：已绑定套餐且已到期 → 完全阻断并弹充值窗（剩余算力保留，需续费才能继续）
     const plan = getUserPlanStatus(user);
     if (plan.expired) { openRechargeModal(plan.validTo); return; }
@@ -699,6 +702,18 @@ export default function Chat() {
       });
       showToast('已生成 · 可继续追问');
     } catch (e) {
+      // 服务端权威闸门在前端档案还没刷新时也可能拦下：按码认出来，统一弹窗 + 统一气泡文案。
+      if (isUserDisabledError(e)) {
+        showUserDisabledAlert();
+        setMessages((prev) => {
+          if (!prev.length) return prev;
+          const next = prev.slice();
+          next[next.length - 1] = { ...next[next.length - 1], content: USER_DISABLED_MESSAGE, role: 'assistant' };
+          return next;
+        });
+        setResult(USER_DISABLED_MESSAGE);
+        return;
+      }
       // 流式失败：替换占位 assistant 为错误提示，避免与占位重复
       const errContent = isNativePlatform(agent.platform)
         ? '❌ 调用原生模型失败：' + (e.message || e) + '\n请检查「AI 授权管理」里的授权凭证、该智能体的模型配置和上游账户状态。'

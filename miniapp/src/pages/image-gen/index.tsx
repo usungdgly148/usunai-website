@@ -10,8 +10,9 @@ import {
   pickReferenceImages, resolutionForModel, saveImageToAlbum, takeRegenerate, toApiRefImages, REF_IMAGE_MAX,
 } from '../../services/imageGen';
 import type { RefImage } from '../../services/imageGen';
-import type { ImageGenResult } from '../../types';
+import type { ImageGenResult, UserProfile } from '../../types';
 import { ensureEnoughPoints, handlePointsInsufficient } from '../../utils/points-gate';
+import { USER_DISABLED_MESSAGE, ensureUserActive, handleUserDisabled } from '../../utils/disabled-gate';
 import { toast } from '../../utils/feedback';
 import { shareTargets } from '../../utils/share';
 
@@ -57,6 +58,8 @@ export default function ImageGenPage() {
   const [aspect, setAspect] = useState('1:1');
   const [prompt, setPrompt] = useState('');
   const [points, setPoints] = useState<number | null>(null);
+  /** 当前档案：停用门禁只读服务端算好的 disabled，避免客户端拼 status 规则 */
+  const [profile, setProfile] = useState<UserProfile | null>(null);
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [result, setResult] = useState<ImageGenResult | null>(null);
@@ -81,9 +84,10 @@ export default function ImageGenPage() {
   }, [config]);
 
   const refreshPoints = useCallback(async () => {
-    if (isLoggedOut()) { setPoints(null); return; }
+    if (isLoggedOut()) { setPoints(null); setProfile(null); return; }
     try {
       const me = await getMe();
+      setProfile(me || null);
       setPoints(Number.isFinite(Number(me?.points)) ? Number(me.points) : null);
     } catch {
       // 未登录 / 网络抖动：不在这里拦，交给服务端那道 402（与对话、工作流门禁同口径）
@@ -196,6 +200,8 @@ export default function ImageGenPage() {
       if (confirm.confirm) void Taro.reLaunch({ url: '/pages/profile/index' });
       return;
     }
+    // 账号停用预检：生图按张扣算力，停用账号只保留查询权限；统一弹窗不引导充值。
+    if (!(await ensureUserActive(profile))) return;
     // 算力预检：只在明确 0 点时拦，拿不到档案一律放行，交给服务端 402 兜底
     if (!(await ensureEnoughPoints())) return;
     // 预检是异步的 —— 必须在它**之后**再抢一次锁，否则连点两下会两条请求都过预检
@@ -223,6 +229,8 @@ export default function ImageGenPage() {
       // 结果卡在页面下方，生成完直接滚过去（不让用户自己找）
       setTimeout(() => { void Taro.pageScrollTo({ selector: '#gen-result', duration: 300 }); }, 60);
     } catch (reason) {
+      // 账号停用：服务端 403 到达时统一弹窗 + 统一错误文案，不叠「失败不扣算力」。
+      if (await handleUserDisabled(reason)) { setError(USER_DISABLED_MESSAGE); return; }
       // 402 / 算力不足：服务端连上游都没调、也没扣费 —— 弹充值引导，不再叠一句红字
       if (await handlePointsInsufficient(reason, points === null ? undefined : points)) return;
       const code = String((reason as { code?: string } | null)?.code || '');

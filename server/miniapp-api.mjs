@@ -30,6 +30,7 @@ import {
   hasUsedTrial,
   hasVipAccess,
   isTrialPackage,
+  isUserDisabled,
   phoneBindRequiredMessage,
 } from './plan-access.mjs';
 import { SHARE_CONFIG_KV_KEY, normalizeShareSettings } from './miniapp-share.mjs';
@@ -252,6 +253,9 @@ export function safeUser(reg, user, getPlanValidity) {
     phone: merged.phone || '',
     provider: merged.provider || '',
     status: merged.status || 'active',
+    // 账号是否停用（AI 消耗权限门禁）：判定口径同 server/plan-access.mjs。
+    // 前端只拿它做「点下去那一刻」的预判；真正的闸门在 server/index.mjs 与 miniapp-runtime.mjs。
+    disabled: isUserDisabled(merged),
     points: Math.max(0, Number(merged.points) || 0),
     balance: Math.max(0, Number(merged.balance) || 0),
     planValidFrom: merged.planValidFrom || null,

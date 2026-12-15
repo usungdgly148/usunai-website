@@ -11,6 +11,7 @@ import { resolveEntityAvatar } from '../../utils/entity-visual';
 import { ensurePhoneBound } from '../../utils/phone-gate';
 import { ensureEnoughPoints, handlePointsInsufficient, isPointsInsufficient, pointsInsufficientHint } from '../../utils/points-gate';
 import { ensureVipAccess } from '../../utils/vip-gate';
+import { USER_DISABLED_MESSAGE, ensureUserActive, handleUserDisabled, isUserDisabledError } from '../../utils/disabled-gate';
 import type { ContentItem, FormField, FormFieldOption, RuntimeTask } from '../../types';
 import { useThemePage } from '../../hooks/use-theme-page';
 import { shareTargets } from '../../utils/share';
@@ -188,6 +189,8 @@ function WorkflowPage() {
    * 切页回到本页时按 storage 恢复、历史列表加载），不去重就会反复弹同一个弹窗。
    */
   const pointsPromptedRef = useRef<Set<string>>(new Set());
+  /** 已经因「账号停用」弹过窗的任务 id（同样按 task.id 去重，避免轮询重复弹） */
+  const disabledPromptedRef = useRef<Set<string>>(new Set());
   const fields = useMemo(() => (workflow?.formFields || []).filter((field) => field.enabled !== false), [workflow]);
   /** 工作流头像：有真头像用图片，没有则退化成图标字形色块（与智能体页头一致） */
   const workflowAvatar = resolveEntityAvatar(workflow, 'workflow');
@@ -259,6 +262,18 @@ function WorkflowPage() {
     void handlePointsInsufficient(current.error);
   };
 
+  /**
+   * 任务在后台跑到一半时账号才被停用：上游 /api/coze/workflow-run 的 403 会落进 task.error。
+   * 这里接住它，避免用户只看一行红字；与充值弹窗一样按 task.id 去重。
+   */
+  const promptIfDisabledFailed = (current: RuntimeTask) => {
+    if (current.status !== 'failed' || !isUserDisabledError(current.error)) return;
+    const id = String(current.id || '');
+    if (!id || disabledPromptedRef.current.has(id)) return;
+    disabledPromptedRef.current.add(id);
+    void handleUserDisabled(current.error);
+  };
+
   const refreshTask = async (taskId: string, workflowId: string) => {
     try {
       const current = await getRuntimeTask(taskId);
@@ -267,6 +282,7 @@ function WorkflowPage() {
       else {
         Taro.removeStorageSync(`${ACTIVE_TASK_PREFIX}${workflowId}`);
         promptIfPointsFailed(current);
+        promptIfDisabledFailed(current);
         if (current.status === 'succeeded') {
           await saveRuntimeHistory({
             id: runtimeId('hist'),
@@ -448,12 +464,13 @@ function WorkflowPage() {
 
   const submit = async () => {
     if (!workflow || task?.status === 'queued' || task?.status === 'running') return;
-    // 门禁顺序与服务端一致（server/miniapp-runtime.mjs：先补手机号，再看套餐权益，算力最后），
-    // 且都排在表单校验之前 —— 反正要先去处理完才能提交，不该让用户先把参数填一遍。
-    // 档案只取一次：三道读的是同一份数据，逐道各取一次会白跑两个来回。
-    // 取不到档案就整体放行（与三个门禁各自「拿不到就放行」的姿态一致），交给服务端兜底。
+    // 门禁顺序与服务端一致（server/miniapp-runtime.mjs：先账号停用，再补手机号，
+    // 再看套餐权益，算力最后），且都排在表单校验之前 —— 反正要先处理完才能提交。
+    // 档案只取一次：四道读的是同一份数据，逐道各取一次会白跑两个来回。
+    // 取不到档案就整体放行（与各门禁「拿不到就放行」的姿态一致），交给服务端兜底。
     const me = await getMe().catch(() => null);
     if (me) {
+      if (!(await ensureUserActive(me))) return;
       if (!(await ensurePhoneBound(me))) return;
       if (!(await ensureVipAccess(workflow, me))) return;
       if (!(await ensureEnoughPoints(me))) return;
@@ -476,7 +493,10 @@ function WorkflowPage() {
       setConfigView(false);
       void loadHistory();
       void refreshTask(created.id, workflow.id);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : '工作流提交失败'); }
+    } catch (reason) {
+      if (await handleUserDisabled(reason)) { setError(USER_DISABLED_MESSAGE); return; }
+      setError(reason instanceof Error ? reason.message : '工作流提交失败');
+    }
   };
 
   const resetFields = () => {

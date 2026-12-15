@@ -26,6 +26,27 @@ export const TRIAL_ALREADY_PURCHASED_MESSAGE = '「免费试用」套餐每位�
 /** 命中 VIP 专享门禁时的错误码。 */
 export const VIP_REQUIRED_CODE = 'VIP_REQUIRED';
 
+/** 命中「账号停用」门禁时的错误码（小程序按码弹窗，不靠猜文案）。 */
+export const USER_DISABLED_CODE = 'USER_DISABLED';
+/** 账号停用的统一提示文案（网页弹窗 / 小程序弹窗 / 服务端错误体三处共用）。 */
+export const USER_DISABLED_MESSAGE = '该账号已被停用，如需开通，请联系客服';
+
+/**
+ * 账号是否被停用（AI 消耗权限门禁的唯一判据）。
+ *
+ * 规则（2026-12-15 主人定）：停用 = 保留账号与查询权限，只剥夺 AI 消耗权限。
+ * 后台「用户管理」写的是 `status: 'banned'`；历史数据里还可能有 disabled / inactive，
+ * 三者都视为停用。**管理员账号不受此限** —— 调用方传进来的必须是普通用户档案，
+ * 管理会话根本到不了这些 AI 路由（requireUser 已拒绝 admin 角色）。
+ *
+ * 缺省（老用户没有 status 字段）视为正常，绝不误伤存量。
+ */
+export function isUserDisabled(user) {
+  if (!user || typeof user !== 'object') return false;
+  const status = String(user.status || '').trim().toLowerCase();
+  return status === 'banned' || status === 'disabled' || status === 'inactive';
+}
+
 /**
  * VIP 专享门禁的提示文案（带内容名，小程序/网页共用，避免两端各写一版）。
  *

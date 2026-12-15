@@ -12,6 +12,7 @@ import { subscribeKeyboardOffset } from '../../utils/keyboard';
 import { ensurePhoneBound } from '../../utils/phone-gate';
 import { ensureEnoughPoints, handlePointsInsufficient, pointsInsufficientHint } from '../../utils/points-gate';
 import { ensureVipAccess } from '../../utils/vip-gate';
+import { USER_DISABLED_MESSAGE, ensureUserActive, handleUserDisabled } from '../../utils/disabled-gate';
 import type { ContentItem } from '../../types';
 import { useThemePage } from '../../hooks/use-theme-page';
 import { shareTargets } from '../../utils/share';
@@ -380,6 +381,14 @@ export default function ChatPage() {
         });
       } catch { /* 历史落库失败不阻断对话 */ }
     } catch (reason) {
+      // 账号停用：服务端权威 403 到达时统一弹窗 + 统一气泡文案，不叠「调用失败：…」。
+      if (await handleUserDisabled(reason)) {
+        setError('');
+        setMessages((current) => current.map((item) => item.id === assistantId
+          ? { ...item, text: item.text || USER_DISABLED_MESSAGE }
+          : item));
+        return;
+      }
       // 算力不足单独走弹窗：它是一类**用户可自助解决**的状态（充值即可继续），
       // 不该和「上游报错」共用一条红色横幅 + 一句「调用失败：…」的死文字。
       // 弹窗已经承担引导，所以这里既不留横幅、也不把服务端原文照抄进气泡。
@@ -397,21 +406,23 @@ export default function ChatPage() {
   };
 
   /**
-   * 发出去之前的三道门禁：手机号 → 套餐权益 → 算力。
+   * 发出去之前的四道门禁：账号停用 → 手机号 → 套餐权益 → 算力。
    *
-   * 顺序必须与**服务端**一致（server/miniapp-runtime.mjs 的 chat 分支：先 403 PHONE_BIND_REQUIRED，
-   * 再 403 VIP_REQUIRED，之后才由上游 /api/coze/chat 判算力）。
+   * 顺序必须与**服务端**一致（server/miniapp-runtime.mjs 的 chat 分支：先 403 USER_DISABLED，
+   * 再 403 PHONE_BIND_REQUIRED / VIP_REQUIRED，之后才由上游 /api/coze/chat 判算力）。
+   * ⚠️ 停用必须排第一：否则停用用户会先收到「去绑定手机号」或「去升级」，看不到真正原因。
    * ⚠️ 刻意**不**把算力提到套餐之前：对一个「0 算力 + 非 VIP」的新用户，服务端先回的是 VIP_REQUIRED；
    * 客户端要是先弹「去充值」，用户充完回来照样撞 VIP，等于把人往错的方向引。
    *
-   * 三道都只是把弹窗提前到「点下去那一刻」，服务端各有一道兜底（403 / 402）。
-   * 档案只取一次：三道读的是同一份数据，逐道各取一次会白跑两个来回。
+   * 四道都只是把弹窗提前到「点下去那一刻」，服务端各有一道兜底（403 / 402）。
+   * 档案只取一次：四道读的是同一份数据，逐道各取一次会白跑两个来回。
    */
   const passGates = async () => {
     const me = await getMe().catch(() => null);
-    // 取不到档案就整体放行 —— 与三个门禁各自「拿不到就放行」的失败姿态保持一致，
+    // 取不到档案就整体放行 —— 与门禁各自「拿不到就放行」的失败姿态保持一致，
     // 让服务端给出准确结果，别因为一次网络抖动把用户挡在门外。
     if (!me) return true;
+    if (!(await ensureUserActive(me))) return false;
     if (!(await ensurePhoneBound(me))) return false;
     if (!(await ensureVipAccess(agent, me))) return false;
     if (!(await ensureEnoughPoints(me))) return false;
