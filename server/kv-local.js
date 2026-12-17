@@ -32,6 +32,24 @@ const safeKey = (k) =>
 // LIKE 通配符转义：prefix 里的 _ / % 当作字面量（否则 'user_' 的 _ 会匹配任意字符）
 const likeEscape = (s) => s.replace(/[\\%_]/g, '\\$&');
 
+// 记录型 key（order_/compute_/hist_）的归属 userId 存在 value 里（key 只含记录 id）。
+// 用部分表达式索引按 userId 直接列举 key，替代全表 kvGet 反查；查询表达式必须与索引定义逐字一致，
+// 否则 SQLite 不会选用该索引。CAST(... AS TEXT) 兼容 userId 存成数字的旧记录。
+const RECORD_KEY_PREFIXES = new Set(['order_', 'compute_', 'hist_']);
+const RECORD_USER_EXPR =
+  "CAST(json_extract(CASE WHEN json_valid(value) THEN value ELSE '{}' END, '$.userId') AS TEXT)";
+
+function recordKeysByUserSync(prefix, uid, maxTotal = 0) {
+  if (!RECORD_KEY_PREFIXES.has(prefix) || !uid) return [];
+  const limit = maxTotal > 0 ? maxTotal : -1;
+  return db
+    .prepare(
+      `SELECT key FROM kv WHERE ${RECORD_USER_EXPR} = ? AND key GLOB '${prefix}*' ORDER BY key ASC LIMIT ?`
+    )
+    .all(String(uid), limit)
+    .map((r) => r.key);
+}
+
 function initDB() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   const db = new Database(DB_PATH);
@@ -43,6 +61,16 @@ function initDB() {
   db.exec(
     'CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
   );
+  // 按记录 userId 的覆盖索引（部分索引，只覆盖 order_/compute_/hist_）：
+  // 按用户列举记录时直接走索引，不再全表读 value 反查 userId。
+  try {
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_kv_record_user ON kv(${RECORD_USER_EXPR}, key)
+       WHERE key GLOB 'order_*' OR key GLOB 'compute_*' OR key GLOB 'hist_*'`
+    );
+  } catch (e) {
+    console.error('[kv-index] create idx_kv_record_user failed:', e.message);
+  }
 
   // 首次迁移：db 刚建（无数据）且旧文件 KV 目录存在 → 单事务导入，要么全成要么全败
   const count = db.prepare('SELECT COUNT(*) AS c FROM kv').get().c;
@@ -621,17 +649,11 @@ export async function kvPurgeAccount({ userId, email = '', phone = '' }) {
       .replace(/[^0-9]/g, '');
 
     // 1) 记录型数据：按记录内的 userId 归属（order_/compute_/hist_ 都带 userId 字段）
+    //    走 idx_kv_record_user 索引直接定位，不再全表扫描三个前缀的 value。
     for (const prefix of ['order_', 'compute_', 'hist_']) {
-      for (const row of db.prepare('SELECT key, value FROM kv WHERE key GLOB ?').all(prefix + '*')) {
-        try {
-          const rec = JSON.parse(row.value);
-          if (rec && String(rec.userId) === uid) {
-            del.run(row.key);
-            records.push(row.key);
-          }
-        } catch {
-          // 损坏记录跳过
-        }
+      for (const key of recordKeysByUserSync(prefix, uid)) {
+        del.run(key);
+        records.push(key);
       }
     }
 
@@ -875,6 +897,13 @@ export async function kvList(prefix, maxTotal = 8000) {
     .all(likeEscape(prefix) + '%', '\\');
   const keys = rows.map((r) => r.key);
   return maxTotal ? keys.slice(0, maxTotal) : keys;
+}
+
+// 按 userId 列举记录型 key（仅 order_/compute_/hist_；其他前缀返回空）。
+// 走 idx_kv_record_user 覆盖索引，复杂度与「该用户的记录数」相关，不随全站数据量线性变慢。
+export async function kvListRecordKeysByUser(prefix, userId, maxTotal = 8000) {
+  const uid = String(userId == null ? '' : userId);
+  return recordKeysByUserSync(prefix, uid, maxTotal);
 }
 
 // ===== 原子增减（通用，单语句原子，杜绝客户端读改写超卖）=====

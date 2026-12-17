@@ -5402,29 +5402,25 @@ const server = http.createServer(async (req, res) => {
       //   未登录：全部返回空（不再泄露任何 user_/reg_/order_/compute_/hist_ key 名）
       //   普通用户：只返回自己相关的 key（user_<id>/reg_<id>/hist_<id>_*/compute_<id>_*/order_<id>_*）
       //   管理员：返回全部
+      // 2026-11：普通用户不再全表列举——users/regs 直接按自己 id 探测；记录型走 userId 覆盖索引，
+      // 不随全站数据量线性变慢，也不会被 5000 条上限截掉自己的记录。
       for (const [name, prefix] of Object.entries(LIST_PREFIXES)) {
         try {
-          const all = await KV.kvList(prefix, 5000);
           if (!s) { keys[name] = []; continue; }
           const recordList = name === 'orders' || name === 'computes' || name === 'history';
           if (adminRoute) {
+            const all = await KV.kvList(prefix, 5000);
             keys[name] = recordList ? await sortRecordKeysNewestFirst(all) : all;
             continue;
           }
-          const uid = s.userId;
-          // 新记录优先按 key 中的 userId 快速判断；历史订单/流水的 key 只有记录 id，
-          // 必须回读 value.userId，避免真实记录被漏掉。记录列表按最新 key 倒序返回，
-          // 使前端的 80 条上限保留最新记录，而不是截取最旧记录。
-          const mine = [];
-          for (const k of all) {
-            const tail = String(k).slice(prefix.length);
-            if (tail === uid || tail.startsWith(uid + '_')) { mine.push(k); continue; }
-            if (recordList) {
-              const record = await KV.kvGet(k);
-              if (record && String(record.userId) === String(uid)) mine.push(k);
-            }
+          const uid = String(s.userId);
+          if (recordList) {
+            const mine = await KV.kvListRecordKeysByUser(prefix, uid, 5000);
+            keys[name] = await sortRecordKeysNewestFirst(mine);
+          } else {
+            const ownKey = prefix + uid;
+            keys[name] = (await KV.kvGet(ownKey)) ? [ownKey] : [];
           }
-          keys[name] = recordList ? await sortRecordKeysNewestFirst(mine) : mine;
         } catch { keys[name] = []; }
       }
       res.setHeader('Content-Type', 'application/json');
@@ -5760,7 +5756,7 @@ const server = http.createServer(async (req, res) => {
       const page = Math.max(1, Number.parseInt(u.searchParams.get('page') || '1', 10) || 1);
       const pageSize = Math.min(300, Math.max(1, Number.parseInt(u.searchParams.get('pageSize') || '200', 10) || 200));
       try {
-        const keys = await KV.kvList('hist_', 5000);
+        const keys = await KV.kvListRecordKeysByUser('hist_', sUid, 20000);
         const values = await Promise.all(keys.map((key) => KV.kvGet(key).catch(() => null)));
         const mine = values.filter((rec) => rec && String(rec.userId || '') === sUid
           && (!agentId || String(rec.agentId || '') === agentId)

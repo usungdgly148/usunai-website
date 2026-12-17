@@ -281,9 +281,13 @@ function timestampOf(item) {
 }
 
 async function loadUserRecords(KV, prefix, userId) {
-  const keys = await KV.kvList(prefix, MAX_RECORD_SCAN);
+  const uid = String(userId);
+  // 优先走 userId 索引按用户列举记录 key（不随全站记录数变慢）；旧测试/适配器无此方法时退回原列举。
+  const keys = typeof KV.kvListRecordKeysByUser === 'function'
+    ? await KV.kvListRecordKeysByUser(prefix, uid, MAX_RECORD_SCAN)
+    : await KV.kvList(prefix, MAX_RECORD_SCAN);
   const rows = await Promise.all(keys.map((key) => KV.kvGet(key)));
-  return rows.filter((item) => item && String(item.userId || '') === String(userId)).sort((a, b) => timestampOf(b) - timestampOf(a));
+  return rows.filter((item) => item && String(item.userId || '') === uid).sort((a, b) => timestampOf(b) - timestampOf(a));
 }
 
 function filterItems(items, searchParams) {
