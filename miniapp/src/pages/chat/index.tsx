@@ -4,7 +4,7 @@ import { Button, Image, ScrollView, Text, View } from '@tarojs/components';
 import { PageState } from '../../components/page-state';
 import { EntityInfoCard, SideDrawer, timeAgo } from '../../components/inner-ui';
 import { TdIcon } from '../../components/td-icon';
-import { fetchAllRecords, getHistoryDetail, getMe, getPublicContent, saveRuntimeAsset, saveRuntimeHistory, streamAgentChat, uploadDocFile, uploadRuntimeFile } from '../../services/api';
+import { getHistoryDetail, getMe, getPagedRecords, getPublicContent, saveRuntimeAsset, saveRuntimeHistory, streamAgentChat, uploadDocFile, uploadRuntimeFile } from '../../services/api';
 import { collectMediaUrls, fileToDataUrl, runtimeId } from '../../services/runtime';
 import { confirmDialog, hideFeedbackToast, loadingToast, toast } from '../../utils/feedback';
 import { resolveEntityAvatar, resolveUserAvatar, toMiniappUrl } from '../../utils/entity-visual';
@@ -158,6 +158,8 @@ export default function ChatPage() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
   const [sessionId, setSessionId] = useState(() => {
     const stored = agentId ? Taro.getStorageSync<string>(sessionKey(agentId)) : '';
     return stored || runtimeId('miniapp_chat');
@@ -543,17 +545,26 @@ export default function ChatPage() {
     setHistoryOpen(false);
   };
 
+  const HISTORY_PAGE_SIZE = 50;
+  const loadHistoryPage = async (page: number, append = false) => {
+    const result = await getPagedRecords('history', page, HISTORY_PAGE_SIZE, `agentId=${encodeURIComponent(agentId || '')}`);
+    const items = result.items as HistoryRecord[];
+    setHistoryList((prev) => (append ? [...prev, ...items] : items));
+    setHistoryPage(page);
+    setHistoryHasMore(page < (Number(result.pagination.totalPages) || 1));
+  };
+
   const openHistory = () => {
     setHistoryOpen(true);
     setHistoryLoading(true);
-    // 列表阶段只拉轻量元数据（服务端已剥离 messages 等大字段），正文在 selectHistory 点开时按 id 加载。
-    fetchAllRecords('history').then((items) => {
-      setHistoryList(items.filter((item) => item.agentId === agentId) as HistoryRecord[]);
-      setHistoryLoading(false);
-    }).catch(() => {
-      setHistoryLoading(false);
-      toast('历史记录加载失败', 'error');
-    });
+    // 服务端按 agentId 过滤 + 分页，列表只回轻量元数据；正文在 selectHistory 点开时按 id 加载。
+    loadHistoryPage(1)
+      .catch(() => toast('历史记录加载失败', 'error'))
+      .finally(() => setHistoryLoading(false));
+  };
+
+  const loadMoreHistory = () => {
+    void loadHistoryPage(historyPage + 1, true).catch(() => toast('历史记录加载失败', 'error'));
   };
 
   const selectHistory = async (record: HistoryRecord) => {
@@ -778,12 +789,15 @@ export default function ChatPage() {
         <Text className='history-section-label'>历史记录</Text>
         {historyLoading ? <Text className='history-empty'>加载中…</Text>
           : !historyList.length ? <Text className='history-empty'>还没有对话记录，点击「新对话」开始第一次创作吧～</Text>
-            : historyList.map((record) => (
-              <View key={record.id} className={`history-item ${record.id === sessionId ? 'history-item-active' : ''}`} onClick={() => selectHistory(record)}>
-                <Text className='history-item-title'>{record.title || '未命名对话'}</Text>
-                <Text className='history-item-time'>{timeAgo(record.createdAt)}</Text>
-              </View>
-            ))}
+            : <>
+              {historyList.map((record) => (
+                <View key={record.id} className={`history-item ${record.id === sessionId ? 'history-item-active' : ''}`} onClick={() => selectHistory(record)}>
+                  <Text className='history-item-title'>{record.title || '未命名对话'}</Text>
+                  <Text className='history-item-time'>{timeAgo(record.createdAt)}</Text>
+                </View>
+              ))}
+              {historyHasMore && <View className='history-more' onClick={loadMoreHistory}><Text>加载更多</Text></View>}
+            </>}
       </SideDrawer>
       <SideDrawer open={infoOpen} title='智能体名片' onClose={() => setInfoOpen(false)}>
         <EntityInfoCard entity={agent} type='agent' />

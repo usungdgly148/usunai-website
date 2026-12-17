@@ -1,8 +1,12 @@
+import { useEffect } from 'react';
 import { useStore } from '../store.jsx';
 import { ShoppingCart, Crown } from 'lucide-react';
 
 export default function OrderList() {
-  const { orders } = useStore();
+  const { user, orders, refreshCurrentUserOrders } = useStore();
+  useEffect(() => {
+    if (user?.id) refreshCurrentUserOrders();
+  }, [user?.id, refreshCurrentUserOrders]);
   const statusMap = { success: '成功', pending: '处理中', failed: '失败' };
   return (
     <div className="max-w-5xl mx-auto w-full bg-white rounded-xl border border-slate-200 p-6">

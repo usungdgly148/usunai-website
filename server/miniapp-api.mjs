@@ -34,6 +34,7 @@ import {
   phoneBindRequiredMessage,
 } from './plan-access.mjs';
 import { SHARE_CONFIG_KV_KEY, normalizeShareSettings } from './miniapp-share.mjs';
+import { toHistoryMeta } from './history-meta.mjs';
 
 const DEFAULT_PAGE_SIZE = 12;
 const MAX_PAGE_SIZE = 100;
@@ -283,13 +284,6 @@ async function loadUserRecords(KV, prefix, userId) {
   const keys = await KV.kvList(prefix, MAX_RECORD_SCAN);
   const rows = await Promise.all(keys.map((key) => KV.kvGet(key)));
   return rows.filter((item) => item && String(item.userId || '') === String(userId)).sort((a, b) => timestampOf(b) - timestampOf(a));
-}
-
-// 历史列表只返回轻量元数据：剥离消息全文/结果等大字段，正文走 /api/miniapp/v1/history/:id 详情。
-const HISTORY_LIST_STRIP_KEYS = new Set(['messages', 'result', 'content', 'userPrompt', 'inputs', 'reasoning', 'usage', 'billingHistory']);
-function stripHistoryForList(record) {
-  if (!record || typeof record !== 'object') return record;
-  return Object.fromEntries(Object.entries(record).filter(([key]) => !HISTORY_LIST_STRIP_KEYS.has(key)));
 }
 
 function filterItems(items, searchParams) {
@@ -1143,7 +1137,13 @@ export async function handleMiniappApi(req, res, url, deps) {
     items = await loadUserRecords(KV, 'order_', userId);
   } else if (path === '/api/miniapp/v1/history') {
     // 历史列表只返回轻量元数据（标题/时间/归属 id），正文消息/结果等大字段走详情接口，避免列表一次性传输全量内容。
-    items = (await loadUserRecords(KV, 'hist_', userId)).map(stripHistoryForList);
+    // 支持按 agentId / workflowId 精确过滤，由服务端分页，客户端不再全量拉取后本地过滤。
+    const agentId = String(url.searchParams.get('agentId') || '').trim();
+    const workflowId = String(url.searchParams.get('workflowId') || '').trim();
+    items = (await loadUserRecords(KV, 'hist_', userId))
+      .filter((item) => (!agentId || String(item.agentId || '') === agentId)
+        && (!workflowId || String(item.workflowId || '') === workflowId))
+      .map(toHistoryMeta);
   }
 
   if (items) {

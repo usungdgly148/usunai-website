@@ -1,8 +1,12 @@
+import { useEffect } from 'react';
 import { useStore } from '../store.jsx';
 import { Zap, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 
 export default function ComputeList() {
-  const { computeRecords } = useStore();
+  const { user, computeRecords, refreshCurrentUserCompute } = useStore();
+  useEffect(() => {
+    if (user?.id) refreshCurrentUserCompute();
+  }, [user?.id, refreshCurrentUserCompute]);
   return (
     <div className="max-w-5xl mx-auto w-full bg-white rounded-xl border border-slate-200 p-6">
       <h1 className="font-title text-xl font-bold text-slate-900 mb-6">算力记录</h1>

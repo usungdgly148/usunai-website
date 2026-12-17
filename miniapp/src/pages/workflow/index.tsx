@@ -4,7 +4,7 @@ import { Button, Image, Input, ScrollView, Text, Textarea, Video, View } from '@
 import { PageState } from '../../components/page-state';
 import { EntityInfoCard, SideDrawer, timeAgo } from '../../components/inner-ui';
 import { TdIcon } from '../../components/td-icon';
-import { fetchAllRecords, getHistoryDetail, getMe, getPublicContent, getRuntimeTask, saveRuntimeAsset, saveRuntimeHistory, submitWorkflowTask, uploadRuntimeFile } from '../../services/api';
+import { getHistoryDetail, getMe, getPagedRecords, getPublicContent, getRuntimeTask, saveRuntimeAsset, saveRuntimeHistory, submitWorkflowTask, uploadRuntimeFile } from '../../services/api';
 import { fileToDataUrl, runtimeId } from '../../services/runtime';
 import { hideFeedbackToast, loadingToast, toast } from '../../utils/feedback';
 import { resolveEntityAvatar } from '../../utils/entity-visual';
@@ -169,6 +169,8 @@ function WorkflowPage() {
   const [editingKey, setEditingKey] = useState('');
   const [historyList, setHistoryList] = useState<HistoryRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyHasMore, setHistoryHasMore] = useState(false);
   /** 历史详情缓存 / 拉取中标记（key = 记录 id） */
   const [runDetails, setRunDetails] = useState<Record<string, HistoryDetail>>({});
   const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
@@ -506,11 +508,16 @@ function WorkflowPage() {
   };
 
   /** 拉取本工作流的历史记录（列表只含元数据：服务端已剥离 inputs/result 大字段） */
-  const loadHistory = async (silent = false) => {
+  const HISTORY_PAGE_SIZE = 50;
+  const loadHistory = async (silent = false, page = 1, append = false) => {
     if (!silent) setHistoryLoading(true);
     try {
-      const items = await fetchAllRecords('history');
-      setHistoryList(items.filter((item) => item.workflowId === params.id) as HistoryRecord[]);
+      // 服务端按 workflowId 过滤 + 分页，避免客户端拉全量（含其他智能体/工作流）再过滤
+      const result = await getPagedRecords('history', page, HISTORY_PAGE_SIZE, `workflowId=${encodeURIComponent(params.id || '')}`);
+      const items = result.items as HistoryRecord[];
+      setHistoryList((prev) => (append ? [...prev, ...items] : items));
+      setHistoryPage(page);
+      setHistoryHasMore(page < (Number(result.pagination.totalPages) || 1));
     } catch {
       if (!silent) toast('历史记录加载失败', 'error');
     } finally {
@@ -1012,6 +1019,7 @@ function WorkflowPage() {
             : <>
               {renderActiveCard()}
               {historyList.map(renderRunCard)}
+              {historyHasMore && <View className='history-more' onClick={() => void loadHistory(true, historyPage + 1, true)}><Text>加载更多</Text></View>}
             </>}
         {!!error && <Text className='runtime-error' selectable>{error}</Text>}
       </ScrollView>}

@@ -277,6 +277,34 @@ const mergeHydratedHistory = (serverItems, localItems) => {
   });
 };
 
+// 历史记录轻量元数据：列表阶段只保留渲染/筛选用到的小字段，messages / result / inputs 等正文
+// 留给点击某条时按 id 拉取（服务端 /api/data/history 与小程序接口共用同一套字段口径）。
+const HISTORY_META_KEYS = ['id', 'sessionId', 'userId', 'type', 'agentId', 'agentName', 'workflowId', 'workflowName', 'taskId', 'title', 'createdAt', 'updatedAt', 'time', 'timestamp', 'cost', 'tokens', 'roundCount', 'resultKind', 'status'];
+const previewHistoryText = (value, maxLength) => (typeof value === 'string' ? value.trim().slice(0, maxLength) : '');
+const toHistoryMeta = (record) => {
+  if (!record || typeof record !== 'object') return record;
+  const meta = {};
+  for (const key of HISTORY_META_KEYS) {
+    if (record[key] !== undefined && record[key] !== null) meta[key] = record[key];
+  }
+  if (typeof record.content === 'string') meta.content = previewHistoryText(record.content, 160);
+  if (typeof record.userPrompt === 'string') meta.userPrompt = previewHistoryText(record.userPrompt, 200);
+  return meta;
+};
+// 已加载的历史详情小缓存（按 id 命中，避免重复点击/重新生成重复请求；上限后按最早写入淘汰）
+const historyDetailCache = new Map();
+const HISTORY_DETAIL_CACHE_MAX = 60;
+const rememberHistoryDetail = (record) => {
+  if (!record || record.id == null) return;
+  const key = historyRecordKey(record);
+  if (historyDetailCache.has(key)) historyDetailCache.delete(key);
+  historyDetailCache.set(key, record);
+  while (historyDetailCache.size > HISTORY_DETAIL_CACHE_MAX) {
+    const oldest = historyDetailCache.keys().next().value;
+    historyDetailCache.delete(oldest);
+  }
+};
+
 export function StoreProvider({ children }) {
   // Auth
   const [user, setUser] = useState(() => {
@@ -630,10 +658,10 @@ export function StoreProvider({ children }) {
     if (latest.status !== undefined && isUserDisabled(latest) !== isUserDisabled(user)) patch.disabled = isUserDisabled(latest);
     if (Object.keys(patch).length > 0) setUser(prev => prev ? { ...prev, ...patch } : prev);
   }, [adminUsers]);
-  const [history, setHistory] = useState(() => {
-    try { return collapseHistoryById(JSON.parse(localStorage.getItem('clone_history')) || []); } catch { return []; }
-  });
-  useEffect(() => { safeLocalStorageSet('clone_history', JSON.stringify(history)); }, [history]);
+  const [history, setHistory] = useState([]);
+  // 旧版本会把整份含 messages 的历史 JSON 写进 localStorage（重度账号超 5MB 配额），
+  // 现改为元数据放 store + 详情按需拉取，启动时清掉遗留的大缓存释放配额。
+  useEffect(() => { safeLocalStorageRemove('clone_history'); }, []);
 
   // ---- 服务端持久化（EdgeOne Pages KV）----
   // 后台/全局配置写入服务端 KV：重新部署、换域名、换设备、多管理员共享同一份数据，永不再丢。
@@ -650,7 +678,6 @@ export function StoreProvider({ children }) {
     { key: 'registeredUsers', set: setRegisteredUsers },
     { key: 'orders', set: setOrders },
     { key: 'computeRecords', set: setComputeRecords },
-    { key: 'history', set: setHistory },
     { key: 'banners', set: setBanners },
     { key: 'recommended', set: setRecommended },
     { key: 'landing', set: setLanding },
@@ -716,10 +743,11 @@ export function StoreProvider({ children }) {
           const jr = await r.json();
           if (Array.isArray(jr && jr.items)) items.push(...jr.items);
         }
-        const p = SERVER_PERSIST.find((x) => x.key === stateKey);
-        if (p && (useAdminToken || items.length > 0)) {
-          if (stateKey === 'history') p.set(prev => mergeHydratedHistory(items, prev));
-          else p.set(items);
+        if (stateKey === 'history') {
+          if (useAdminToken || items.length > 0) setHistory(prev => mergeHydratedHistory(items, prev));
+        } else {
+          const p = SERVER_PERSIST.find((x) => x.key === stateKey);
+          if (p && (useAdminToken || items.length > 0)) p.set(items);
         }
       } catch (e) { /* ignore */ }
     }
@@ -961,18 +989,14 @@ export function StoreProvider({ children }) {
 
   // 启动：从服务端拉取最新数据并覆盖（实现重新部署后保留）；server 为空则把当前数据迁移上去
   useEffect(() => {
-    let cancelled = false;
     const bootTask = (async () => {
       try {
-        // v14：拆成两个并发 GET（list-keys + get-config），都走嵌套子目录端点
-        const [rList, rCfg] = await Promise.all([
-          apiFetch('/api/data/list-keys'),
-          apiFetch('/api/data/get-config'),
-        ]);
-        if (!rList.ok || !rCfg.ok) { hydratedRef.current = true; return; }
-        const jList = await rList.json();
+        // 启动只拉配置（agents/workflows/站点配置等）；记录类列表（users/regs/orders/computes/history）
+        // 不再随启动水合：后台页面各自 refreshAllAdminLists 按需拉，前台历史/订单/算力页各自按需加载。
+        const rCfg = await apiFetch('/api/data/get-config');
+        if (!rCfg.ok) { hydratedRef.current = true; return; }
         const jCfg = await rCfg.json();
-        if (!jList.kv || !jCfg.kv) { hydratedRef.current = true; return; }
+        if (!jCfg.kv) { hydratedRef.current = true; return; }
         hydratedRef.current = true; // KV 已确认可用，后续写回允许
         const data = (jCfg && jCfg.data) || {};
         if (Object.keys(data).length > 0) {
@@ -1011,10 +1035,6 @@ export function StoreProvider({ children }) {
             p.set(v);
           }
         }
-        // B1 + v14：列表类从单条 key 聚合拉前 80 条填充，避免整表读超时
-        if (jList.keys && !cancelled) {
-          await hydrateListsFromSingleKeys(jList.keys);
-        }
       } catch (e) {
         hydratedRef.current = true; // 瞬时错误也放开写回，由 POST 自行兜底
       }
@@ -1025,7 +1045,7 @@ export function StoreProvider({ children }) {
       configFetchedAtRef.current = Date.now();
     };
     bootTask.then(clearBoot, clearBoot);
-    return () => { cancelled = true; };
+    return () => { /* 卸载后请求结果由 React 忽略 */ };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 前台主动从服务端拉取「当前登录用户」的最新记录（余额 + 套餐有效期），
@@ -1096,6 +1116,102 @@ export function StoreProvider({ children }) {
       setComputeRecords(items);
     } catch { /* 下次进入算力记录页或窗口聚焦时再刷新 */ }
   }, [currentUserId]);
+
+  // 当前用户的订单记录（替代原启动水合；订单页/首页按需调用）
+  const refreshCurrentUserOrders = useCallback(async () => {
+    if (!currentUserId) return;
+    try {
+      const listResponse = await apiFetch('/api/data/list-keys');
+      if (!listResponse.ok) return;
+      const listJson = await listResponse.json();
+      const keys = (listJson && listJson.keys && listJson.keys.orders) || [];
+      const ids = keys.map((key) => String(key).replace(/^order_/, '')).filter(Boolean);
+      const items = [];
+      for (let offset = 0; offset < ids.length; offset += 200) {
+        const response = await apiFetch('/api/data/get-records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'orders', ids: ids.slice(offset, offset + 200) }),
+        });
+        if (!response.ok) return;
+        const json = await response.json();
+        if (Array.isArray(json && json.items)) items.push(...json.items);
+      }
+      setOrders(items);
+    } catch { /* 下次进入订单页时再刷新 */ }
+  }, [currentUserId]);
+
+  // 历史记录列表（只拉轻量元数据，可按智能体/工作流过滤；不再在启动时拉全量正文）
+  const loadHistoryList = useCallback(async (options = {}) => {
+    if (!getToken()) return { ok: false, items: [] };
+    const pageSize = Math.min(300, Math.max(1, Number(options.pageSize) || 200));
+    const buildParams = (page) => {
+      const params = new URLSearchParams();
+      if (options.agentId) params.set('agentId', String(options.agentId));
+      if (options.workflowId) params.set('workflowId', String(options.workflowId));
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
+      return params.toString();
+    };
+    const fetchPage = async (page) => {
+      const response = await apiFetch('/api/data/history?' + buildParams(page));
+      if (!response.ok) return { ok: false, items: [], totalPages: 1 };
+      const json = await response.json().catch(() => null);
+      if (!json || !json.ok) return { ok: false, items: [], totalPages: 1 };
+      return { ok: true, items: Array.isArray(json.items) ? json.items : [], total: Number(json.total) || 0, totalPages: Number(json.totalPages) || 1 };
+    };
+    try {
+      const first = await fetchPage(Math.max(1, Number(options.page) || 1));
+      if (!first.ok) return { ok: false, items: [] };
+      let items = first.items;
+      let totalPages = first.totalPages;
+      if (options.all) {
+        const maxPages = Math.min(totalPages, 20);
+        for (let page = 2; page <= maxPages; page += 1) {
+          const next = await fetchPage(page);
+          if (!next.ok) break;
+          items = items.concat(next.items);
+        }
+        totalPages = maxPages;
+      }
+      setHistory(prev => {
+        const merged = new Map(prev.map((item) => [historyRecordKey(item), item]));
+        for (const item of items) {
+          if (item && item.id != null) merged.set(historyRecordKey(item), item);
+        }
+        return Array.from(merged.values()).sort((a, b) => {
+          const ta = Date.parse(a.updatedAt || a.createdAt || '') || 0;
+          const tb = Date.parse(b.updatedAt || b.createdAt || '') || 0;
+          return tb - ta;
+        });
+      });
+      return { ok: true, items, total: first.total || items.length, totalPages };
+    } catch {
+      return { ok: false, items: [] };
+    }
+  }, []);
+
+  // 单条历史详情（消息全文/工作流结果等）：点击某条或需要恢复会话时按 id 拉取并缓存
+  const loadHistoryDetail = useCallback(async (id) => {
+    const key = String(id ?? '');
+    if (!key) return null;
+    if (historyDetailCache.has(key)) return historyDetailCache.get(key);
+    try {
+      const response = await apiFetch('/api/data/get-records', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'history', ids: [key] }),
+      });
+      if (!response.ok) return null;
+      const json = await response.json().catch(() => null);
+      const record = json && Array.isArray(json.items) ? json.items[0] : null;
+      if (!record) return null;
+      rememberHistoryDetail(record);
+      return record;
+    } catch {
+      return null;
+    }
+  }, []);
 
   // 用 ref 持有最新 refreshCurrentUser，避免 focus/visibility 监听闭包到过期版本
   const refreshCurrentUserRef = useRef(refreshCurrentUser);
@@ -1240,9 +1356,10 @@ export function StoreProvider({ children }) {
   const addHistory = (item) => {
     if (!user) return;
     const record = { ...item, id: item?.id ?? (Date.now() + Math.random()), userId: user.id };
-    // 同一个稳定会话 ID 只保留一条：追问时更新完整会话快照并移到列表顶部，
-    // 而不是把同 ID 记录再次插入，避免左侧出现多条同时高亮的“伪历史”。
-    setHistory(prev => [record, ...prev.filter(h => historyRecordKey(h) !== historyRecordKey(record))]);
+    // 同一会话 ID 只保留一条 meta，列表即时更新；完整正文进详情缓存并按服务端单条 key 写入。
+    rememberHistoryDetail(record);
+    const meta = toHistoryMeta(record);
+    setHistory(prev => [meta, ...prev.filter(h => historyRecordKey(h) !== historyRecordKey(meta))]);
     // 服务端同样按 record.id 写同一个 hist_* KV 键，因此每轮都是覆盖更新。
     tryWriteSingleKey('history', record);
   };
@@ -2328,7 +2445,8 @@ export function StoreProvider({ children }) {
     announcements, setAnnouncements, addAnnouncement, updateAnnouncement, deleteAnnouncement,
     rechargeInfo, setRechargeInfo, saveRechargeInfo,
     legalAgreements, saveLegalAgreements,
-    rechargeModalOpen, openRechargeModal, closeRechargeModal, rechargeExpiryDate, rechargeHideExpiry, getUserPlanStatus, refreshCurrentUser, refreshCurrentUserCompute,
+    rechargeModalOpen, openRechargeModal, closeRechargeModal, rechargeExpiryDate, rechargeHideExpiry, getUserPlanStatus, refreshCurrentUser, refreshCurrentUserCompute, refreshCurrentUserOrders,
+    loadHistoryList, loadHistoryDetail,
     // admin 子页面 mount 时拉最新 adminUsers（2026-08-04 修复「点用户管理只看到新用户」）
     refreshAdminUsersFromServer,
     // admin/frontend 页面 mount 时拉最新列表/配置（2026-08-04 全面修复「侧边栏切模块看不到最新数据」）

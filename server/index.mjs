@@ -18,6 +18,7 @@ import nodemailer from 'nodemailer';
 import sharp from 'sharp';
 import { resolveMaxPlanValidity } from './plan-validity.mjs';
 import { hasVipAccess, isTrialPackage, isUserDisabled, USER_DISABLED_CODE, USER_DISABLED_MESSAGE, vipRequiredMessage } from './plan-access.mjs';
+import { toHistoryMeta } from './history-meta.mjs';
 import { PAY_CONFIG_KV_KEY } from './wechat-pay.mjs';
 import {
   VIRTUAL_PAY,
@@ -5744,6 +5745,40 @@ const server = http.createServer(async (req, res) => {
         items.push(v);
       }
       res.end(JSON.stringify({ ok: true, kv: true, items }));
+      return;
+    }
+
+    // ============ 历史记录列表（网页端按需加载的轻量元数据）============
+    // 只返回元数据（剥离 messages/result/inputs 等大字段），正文在用户点击某条记录时
+    // 复用 POST /api/data/get-records（type=history, ids=[id]）按条拉取。
+    if (p === '/api/data/history' && req.method === 'GET') {
+      const s = requireUser(req, res, '未登录，无法查看历史记录');
+      if (!s) return;
+      const sUid = String(s.userId);
+      const agentId = String(u.searchParams.get('agentId') || '').trim();
+      const workflowId = String(u.searchParams.get('workflowId') || '').trim();
+      const page = Math.max(1, Number.parseInt(u.searchParams.get('page') || '1', 10) || 1);
+      const pageSize = Math.min(300, Math.max(1, Number.parseInt(u.searchParams.get('pageSize') || '200', 10) || 200));
+      try {
+        const keys = await KV.kvList('hist_', 5000);
+        const values = await Promise.all(keys.map((key) => KV.kvGet(key).catch(() => null)));
+        const mine = values.filter((rec) => rec && String(rec.userId || '') === sUid
+          && (!agentId || String(rec.agentId || '') === agentId)
+          && (!workflowId || String(rec.workflowId || '') === workflowId));
+        const timeOf = (rec) => Date.parse(rec.updatedAt || rec.createdAt || rec.time || rec.timestamp || '') || Number(rec.createdAt) || 0;
+        mine.sort((a, b) => timeOf(b) - timeOf(a));
+        const total = mine.length;
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        const start = (page - 1) * pageSize;
+        const items = mine.slice(start, start + pageSize).map(toHistoryMeta);
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Cache-Control', 'no-store');
+        res.end(JSON.stringify({ ok: true, kv: true, items, total, page, pageSize, totalPages }));
+      } catch {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: false, msg: '历史记录加载失败' }));
+      }
       return;
     }
 

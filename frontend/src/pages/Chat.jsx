@@ -360,7 +360,7 @@ function Composer({ input, setInput, onSubmit, streaming, attachments, setAttach
 
 export default function Chat() {
   const { id } = useParams();
-  const { user, points, setPoints, consume, addHistory, history, agents, addAsset, addTask, openRechargeModal, refreshAllConfig } = useStore();
+  const { user, points, setPoints, consume, addHistory, history, agents, addAsset, addTask, openRechargeModal, refreshAllConfig, loadHistoryList, loadHistoryDetail } = useStore();
   useEffect(() => { refreshAllConfig(); }, [refreshAllConfig]);
   const agent = useMemo(() => agents.find((a) => a.id === id) || null, [id, agents]);
   const [input, setInput] = useState('');
@@ -370,6 +370,8 @@ export default function Chat() {
   const [showLogin, setShowLogin] = useState(false);
   const [activeHistoryId, setActiveHistoryId] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadingId, setHistoryLoadingId] = useState(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [attachments, setAttachments] = useState([]);
@@ -385,7 +387,18 @@ export default function Chat() {
 
   // 2026-07-31：安全修复——未登录时 (`!user`) 必须返回空，绝不能放过别人的历史。
   // 原写法 `(!user || h.userId === user.id)` 等价于"未登录显示全部"，是隐私漏洞。
-  const agentHistory = user ? history.filter((h) => h.agentId === agent?.id && h.userId === user.id) : [];
+  // 历史列表现在只有轻量元数据（不含 messages），挂载时按当前智能体按需拉取。
+  const agentIdForHistory = agent?.id || id;
+  const agentHistory = user ? history.filter((h) => h.agentId === agentIdForHistory && h.userId === user.id) : [];
+
+  useEffect(() => {
+    if (!user || !agentIdForHistory) return undefined;
+    let active = true;
+    setHistoryLoading(true);
+    loadHistoryList({ agentId: agentIdForHistory })
+      .finally(() => { if (active) setHistoryLoading(false); });
+    return () => { active = false; };
+  }, [user?.id, agentIdForHistory, loadHistoryList]);
 
     const startNewChat = () => {
     setMessages([]);
@@ -433,25 +446,34 @@ export default function Chat() {
     showToast(`已加入「${ASSET_TYPE_NAMES[type]}」资产库`);
   };
 
-  const loadHistory = (h) => {
-    const storedMessages = (Array.isArray(h.messages) ? h.messages : [])
-      .filter(m => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string')
-      .map(m => ({
-        role: m.role,
-        content: m.content,
-        ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
-        ...(Array.isArray(m.files) && m.files.length ? { files: m.files } : {}),
-        ...(m.usage ? { usage: m.usage } : {}),
-        ...(m.reasoning ? { reasoning: m.reasoning } : {}),
-      }));
-    // 新记录恢复完整多轮 transcript；旧记录没有 messages 时继续兼容原先的一问一答结构。
-    setMessages(storedMessages.length ? storedMessages : [
-      { role: 'user', content: h.userPrompt || h.title || '' },
-      { role: 'assistant', content: h.content || '' },
-    ]);
-    setResult('');
-    setActiveHistoryId(h.id);
-    setHistoryOpen(false);
+  const loadHistory = async (h) => {
+    if (!h || historyLoadingId != null) return;
+    setHistoryLoadingId(h.id);
+    try {
+      // 列表只有元数据，完整 transcript 在点击时按 id 拉取（同一记录命中内存缓存不再发请求）
+      const full = await loadHistoryDetail(h.id);
+      if (!full) { showToast('历史记录加载失败，请稍后重试'); return; }
+      const storedMessages = (Array.isArray(full.messages) ? full.messages : [])
+        .filter(m => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string')
+        .map(m => ({
+          role: m.role,
+          content: m.content,
+          ...(Array.isArray(m.images) && m.images.length ? { images: m.images } : {}),
+          ...(Array.isArray(m.files) && m.files.length ? { files: m.files } : {}),
+          ...(m.usage ? { usage: m.usage } : {}),
+          ...(m.reasoning ? { reasoning: m.reasoning } : {}),
+        }));
+      // 新记录恢复完整多轮 transcript；旧记录没有 messages 时继续兼容原先的一问一答结构。
+      setMessages(storedMessages.length ? storedMessages : [
+        { role: 'user', content: full.userPrompt || full.title || '' },
+        { role: 'assistant', content: full.content || '' },
+      ]);
+      setResult('');
+      setActiveHistoryId(full.id ?? h.id);
+      setHistoryOpen(false);
+    } finally {
+      setHistoryLoadingId(null);
+    }
   };
 
   const showToast = (msg) => {
@@ -753,6 +775,8 @@ export default function Chat() {
           activeId={activeHistoryId}
           onSelect={loadHistory}
           onNew={startNewChat}
+          loading={historyLoading}
+          loadingId={historyLoadingId}
           emptyHint="还没有对话记录，点击「新对话」开始第一次创作吧～"
         />
       </aside>
@@ -813,6 +837,8 @@ export default function Chat() {
           activeId={activeHistoryId}
           onSelect={loadHistory}
           onNew={startNewChat}
+          loading={historyLoading}
+          loadingId={historyLoadingId}
           emptyHint="还没有对话记录，点击「新对话」开始第一次创作吧～"
         />
       </Drawer>

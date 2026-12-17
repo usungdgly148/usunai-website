@@ -1,9 +1,21 @@
+import { useEffect, useState } from 'react';
 import { useStore } from '../store.jsx';
 import { Clock, Bot, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 export default function History() {
-  const { user, history } = useStore();
+  const { user, history, loadHistoryList } = useStore();
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    let active = true;
+    setLoading(true);
+    // 列表只取轻量元数据（服务端已剥离 messages/result 大字段），完整内容不随页面下载
+    loadHistoryList({ all: true, pageSize: 300 }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user?.id, loadHistoryList]);
+
   if (!user) return <div className="text-center text-slate-500 py-20">请先登录</div>;
 
   const userHistory = history.filter(h => h.userId === user.id || !h.userId);
@@ -16,7 +28,9 @@ export default function History() {
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        {userHistory.length === 0 ? (
+        {loading && userHistory.length === 0 ? (
+          <div className="text-center py-20 text-slate-400">使用记录加载中…</div>
+        ) : userHistory.length === 0 ? (
           <div className="text-center py-20 text-slate-400">
             <Clock size={48} className="mx-auto mb-4 opacity-50" />
             <p>暂无使用记录，去智能体广场试试吧</p>

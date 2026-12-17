@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { Play, Upload, Bot, Clock, AlertCircle, Copy, RotateCcw, CheckCircle2, Image as ImageIcon, Video, FileText, Sparkles, PlusSquare, Download, X } from 'lucide-react';
 import { useStore, getUserPlanStatus } from '../store.jsx';
@@ -910,6 +910,31 @@ function RunItem({ run, workflow, onAsset, onPreviewVideo }) {
   );
 }
 
+function RunMetaCard({ record, workflow, loading, onOpen }) {
+  const cost = Number(record.cost) || 0;
+  return (
+    <div className="animate-fade-up mb-4 rounded-2xl border border-slate-100 bg-white shadow-soft p-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-sm font-medium text-slate-700 truncate">{record.title || workflow?.name || '工作流任务'}</div>
+          <div className="text-xs text-slate-400 mt-1">
+            {timeAgo(record.updatedAt || record.createdAt)}
+            {cost > 0 && ` · 消耗 ${cost} 点`}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onOpen}
+          disabled={loading}
+          className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 transition disabled:opacity-60"
+        >
+          {loading ? '加载中…' : '查看运行结果'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function EmptyState() {
   return (
     <div className="h-full flex flex-col items-center justify-center text-center px-6 animate-fade-up">
@@ -928,7 +953,7 @@ function EmptyState() {
 
 export default function Workflow() {
   const { id } = useParams();
-  const { user, points, consume, addHistory, history, workflows, authProviders, addAsset, addTask, openRechargeModal, refreshAllConfig } = useStore();
+  const { user, points, consume, addHistory, history, workflows, authProviders, addAsset, addTask, openRechargeModal, refreshAllConfig, loadHistoryList, loadHistoryDetail } = useStore();
   useEffect(() => { refreshAllConfig(); }, [refreshAllConfig]);
   const workflow = useMemo(() => workflows.find((w) => w.id === id) || null, [id, workflows]);
   const auth = useMemo(() => authProviders.find(p => p.id === workflow?.authProviderId) || null, [authProviders, workflow]);
@@ -941,6 +966,10 @@ export default function Workflow() {
   const [infoOpen, setInfoOpen] = useState(false);
   const [previewVideo, setPreviewVideo] = useState('');
   const [toast, setToast] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [runDetails, setRunDetails] = useState({});
+  const [runDetailLoading, setRunDetailLoading] = useState({});
+  const detailInflightRef = useRef(new Set());
   const scrollRef = useRef(null);
   const toastTimer = useRef(null);
   const startTimeRef = useRef(null);
@@ -1021,6 +1050,37 @@ export default function Workflow() {
           .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) // 升序：最早在上，最新在下
       : []
   ), [history, workflow, user]);
+
+  // 列表阶段只有元数据：挂载时按工作流拉轻量列表，完整输入/结果在卡片可见或点击时按 id 补拉。
+  useEffect(() => {
+    if (!user?.id || !id) return undefined;
+    let active = true;
+    setHistoryLoading(true);
+    loadHistoryList({ workflowId: id }).finally(() => { if (active) setHistoryLoading(false); });
+    return () => { active = false; };
+  }, [user?.id, id, loadHistoryList]);
+
+  const requestRunDetail = useCallback(async (recordId) => {
+    const key = String(recordId || '');
+    if (!key || detailInflightRef.current.has(key)) return;
+    detailInflightRef.current.add(key);
+    setRunDetailLoading((prev) => ({ ...prev, [key]: true }));
+    try {
+      const detail = await loadHistoryDetail(key);
+      if (detail) setRunDetails((prev) => ({ ...prev, [key]: detail }));
+    } finally {
+      detailInflightRef.current.delete(key);
+      setRunDetailLoading((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    }
+  }, [loadHistoryDetail]);
+
+  // 最新几条预先补详情，保持与原先“进来就能看到最近结果”的观感；其余点按钮再拉。
+  useEffect(() => {
+    if (!user || !workflowHistory.length) return;
+    for (const record of workflowHistory.slice(-3)) {
+      if (record?.id) void requestRunDetail(record.id);
+    }
+  }, [workflowHistory, requestRunDetail, user]);
 
   const handleRun = async () => {
     if (!workflow || running) return;
@@ -1178,11 +1238,31 @@ export default function Workflow() {
         {(!isMobile || !mobileConfigView) && (
           <div ref={scrollRef} className="flex-1 overflow-y-auto scrollbar-thin px-4 lg:px-6 py-6">
             <div className="max-w-3xl mx-auto">
-              {workflowHistory.length === 0 && !running ? (
+              {workflowHistory.length === 0 && !running && !historyLoading ? (
                 <EmptyState />
               ) : (
                 <>
-                  {workflowHistory.map((h) => <RunItem key={h.id} run={h} workflow={workflow} onAsset={handleAddAsset} onPreviewVideo={setPreviewVideo} />)}
+                  {historyLoading && workflowHistory.length === 0 && (
+                    <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
+                      <Clock size={16} className="animate-spin" />
+                      <span>历史记录加载中…</span>
+                    </div>
+                  )}
+                  {workflowHistory.map((h) => {
+                    const detail = runDetails[h.id];
+                    if (detail) {
+                      return <RunItem key={h.id} run={detail} workflow={workflow} onAsset={handleAddAsset} onPreviewVideo={setPreviewVideo} />;
+                    }
+                    return (
+                      <RunMetaCard
+                        key={h.id}
+                        record={h}
+                        workflow={workflow}
+                        loading={!!runDetailLoading[h.id]}
+                        onOpen={() => requestRunDetail(h.id)}
+                      />
+                    );
+                  })}
                   {running && (
                     <div className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
                       <Clock size={16} className="animate-spin" />

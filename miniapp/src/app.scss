@@ -869,6 +869,7 @@ button::after { border: 0; }
 .history-item-active .history-item-title { color: var(--mini-primary); font-weight: 600; }
 .history-item-time { display: block; margin-top: 6px; color: var(--mini-subtle-2); font-size: 22px; }
 .history-empty { display: block; padding: 70px 20px; color: var(--mini-subtle-2); font-size: 26px; line-height: 1.6; text-align: center; }
+.history-more { display: block; margin: 16px auto 8px; padding: 14px 24px; color: var(--mini-primary); font-size: 24px; text-align: center; }
 .info-hero { display: flex; padding: 16px 0 8px; flex-direction: column; align-items: center; text-align: center; }
 /* 角标 .info-type-badge 已于 2026-11-03 移除（对齐网页端 InfoCard 2026-10-19 的同一决定）；
    wrap 的 position: relative 原本只作角标定位锚点，去掉后 margin-bottom 的 20px 间距照旧。 */

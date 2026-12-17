@@ -35,7 +35,7 @@ export function goBack(navigate) {
 
 /* ---------- left history panel (shared by chat & workflow) ---------- */
 
-export function HistoryPanel({ label, items, activeId, onSelect, onNew, emptyHint }) {
+export function HistoryPanel({ label, items, activeId, onSelect, onNew, emptyHint, loading = false, loadingId = null }) {
   return (
     <div className="flex flex-col h-full">
       <div className="p-4 border-b border-slate-200/70">
@@ -53,12 +53,18 @@ export function HistoryPanel({ label, items, activeId, onSelect, onNew, emptyHin
         </div>
 
         {items.length === 0 ? (
-          <div className="px-3 py-12 text-center">
-            <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-slate-100 flex items-center justify-center text-slate-300">
-              <MessageSquare size={20} />
+          loading ? (
+            <div className="px-3 py-12 text-center">
+              <p className="text-sm text-slate-400 leading-relaxed">历史记录加载中…</p>
             </div>
-            <p className="text-sm text-slate-400 leading-relaxed">{emptyHint}</p>
-          </div>
+          ) : (
+            <div className="px-3 py-12 text-center">
+              <div className="w-12 h-12 mx-auto mb-3 rounded-full bg-slate-100 flex items-center justify-center text-slate-300">
+                <MessageSquare size={20} />
+              </div>
+              <p className="text-sm text-slate-400 leading-relaxed">{emptyHint}</p>
+            </div>
+          )
         ) : (
           <div className="space-y-1">
             {items.map((h) => (
@@ -72,7 +78,9 @@ export function HistoryPanel({ label, items, activeId, onSelect, onNew, emptyHin
                 <div className={`text-sm truncate ${activeId === h.id ? 'text-blue-700 font-medium' : 'text-slate-600'}`}>
                   {h.title}
                 </div>
-                <div className="text-xs text-slate-400 mt-0.5">{timeAgo(h.updatedAt || h.createdAt)}</div>
+                <div className="text-xs text-slate-400 mt-0.5">
+                  {loadingId != null && String(loadingId) === String(h.id) ? '加载中…' : timeAgo(h.updatedAt || h.createdAt)}
+                </div>
               </button>
             ))}
           </div>

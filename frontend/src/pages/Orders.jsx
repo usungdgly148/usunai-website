@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../store.jsx';
 import { Search, Receipt, CreditCard, RotateCcw, XCircle, CheckCircle2 } from 'lucide-react';
 import { ORDER_TYPE_LABELS } from '../mock.js';
@@ -20,10 +20,14 @@ const TYPE_TABS = [
 ];
 
 export default function Orders() {
-  const { user, orders } = useStore();
+  const { user, orders, refreshCurrentUserOrders } = useStore();
   const [type, setType] = useState('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    if (user?.id) refreshCurrentUserOrders();
+  }, [user?.id, refreshCurrentUserOrders]);
 
   if (!user) return <div className="text-center text-slate-500 py-20">请先登录</div>;
 
