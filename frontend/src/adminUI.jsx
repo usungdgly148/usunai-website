@@ -66,6 +66,24 @@ export function findNavMeta(pathname) {
   return { group: '工作台', item: '概览' };
 }
 
+// 后台列表统一用户展示：昵称 + 手机号；默认占位昵称「微信用户」不算有效昵称。
+export function adminUserContact(user, fallbackId = '') {
+  const rawName = String(user?.name || user?.nickname || '').trim();
+  const wechat = String(user?.wechat || '').trim();
+  // 默认占位昵称「微信用户」不算有效昵称；优先取真实昵称，其次微信号昵称。
+  const nickname = rawName && rawName !== '微信用户' ? rawName : (wechat && wechat !== '微信用户' ? wechat : '');
+  const phone = String(user?.phone || '').trim();
+  return {
+    nickname,
+    phone,
+    nameLabel: nickname || phone || String(fallbackId || '') || '-',
+    phoneLabel: phone && phone !== nickname ? phone : '',
+    // 昵称 + 手机号组合（列表统一展示）
+    label: [nickname, phone].filter(Boolean).join(' · ') || String(fallbackId || '') || '-',
+    phoneFirstLabel: [phone, nickname].filter(Boolean).join(' · ') || String(fallbackId || '') || '-',
+  };
+}
+
 // 页面标题区：标题 + 副标题 + 右侧操作
 export function AdminPageHeader({ title, subtitle, actions }) {
   return (

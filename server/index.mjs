@@ -2066,6 +2066,147 @@ async function findRegByEmail(email) {
 }
 function sanitizeIdSafe(s) { return String(s == null ? '' : s).replace(/[^a-zA-Z0-9_]/g, '_'); }
 
+// ── 后台列表的用户展示（昵称 + 手机号）与历史使用记录归集 ──
+// 注册用户真值在 user_/reg_：手机号取绑定值，昵称优先真实昵称，默认占位「微信用户」不算有效昵称。
+function adminUserDisplay(record) {
+  const rawName = String((record && (record.name || record.nickname)) || '').trim();
+  const wechat = String((record && record.wechat) || '').trim();
+  const nickname = rawName && rawName !== '微信用户' ? rawName : (wechat && wechat !== '微信用户' ? wechat : '');
+  const phone = String((record && record.phone) || '').trim();
+  return { nickname, phone, email: String((record && record.email) || '').trim() };
+}
+
+async function loadAdminUserProfiles(userIds) {
+  const map = new Map();
+  const ids = [...new Set((userIds || []).map((id) => String(id || '')).filter(Boolean))];
+  await Promise.all(ids.map(async (uid) => {
+    const safe = sanitizeIdSafe(uid);
+    let user = null;
+    let reg = null;
+    try { user = await KV.kvGet('user_' + safe); } catch { /* ignore */ }
+    try { reg = await KV.kvGet('reg_' + safe); } catch { /* ignore */ }
+    const base = reg && typeof reg === 'object' ? reg : {};
+    const merged = user && typeof user === 'object' ? { ...base, ...user } : { ...base };
+    if (!merged.phone && base.phone) merged.phone = base.phone;
+    if ((!merged.name || merged.name === '微信用户') && base.name) merged.name = base.name;
+    map.set(uid, adminUserDisplay(merged));
+  }));
+  return map;
+}
+
+function clipAdminText(value, maxLength) {
+  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  return text.length > maxLength ? text.slice(0, maxLength) : text;
+}
+
+function historyMessageText(msg) {
+  if (!msg || typeof msg !== 'object') return '';
+  if (typeof msg.content === 'string' && msg.content.trim()) return msg.content;
+  if (typeof msg.text === 'string' && msg.text.trim()) return msg.text;
+  return '';
+}
+
+function previewHistoryPrompt(record) {
+  if (typeof record.userPrompt === 'string' && record.userPrompt.trim()) return clipAdminText(record.userPrompt, 160);
+  if (Array.isArray(record.messages)) {
+    const firstUser = record.messages.find((m) => m && m.role === 'user' && historyMessageText(m).trim());
+    if (firstUser) return clipAdminText(historyMessageText(firstUser), 160);
+  }
+  if (record.inputs && typeof record.inputs === 'object') {
+    try { return clipAdminText(JSON.stringify(record.inputs), 160); } catch { /* ignore */ }
+  }
+  return clipAdminText(record.title || '', 160);
+}
+
+function previewHistoryContent(record) {
+  let text = typeof record.content === 'string' ? record.content : '';
+  if (!text && record.result !== undefined && record.result !== null) {
+    if (typeof record.result === 'string') text = record.result;
+    else if (typeof record.result === 'object') {
+      const result = record.result;
+      text = (typeof result.text === 'string' && result.text)
+        || (typeof result.content === 'string' && result.content)
+        || JSON.stringify(result);
+    }
+  }
+  if (!text && Array.isArray(record.messages)) {
+    for (let i = record.messages.length - 1; i >= 0; i -= 1) {
+      const msg = record.messages[i];
+      if (msg && msg.role === 'assistant' && historyMessageText(msg).trim()) { text = historyMessageText(msg); break; }
+    }
+  }
+  return clipAdminText(text, 200);
+}
+
+function adminConfigNameMap(raw) {
+  const map = new Map();
+  const list = Array.isArray(raw)
+    ? raw
+    : (raw && typeof raw === 'object'
+      ? Object.entries(raw).map(([id, item]) => (item && typeof item === 'object' ? { ...item, id: item.id || id } : null))
+      : []);
+  for (const item of list) {
+    if (!item) continue;
+    const id = String(item.id || '').trim();
+    const name = String(item.name || item.title || '').trim();
+    if (id && name) map.set(id, name);
+  }
+  return map;
+}
+
+// 算力流水按用户归档，用于给缺少 cost/tokens 的历史记录补齐当次消耗。
+async function loadAdminComputeUsageByUser() {
+  const byUser = new Map();
+  const keys = await KV.kvList('compute_', 0);
+  for (let offset = 0; offset < keys.length; offset += 100) {
+    const rows = await Promise.all(keys.slice(offset, offset + 100).map((key) => KV.kvGet(key).catch(() => null)));
+    for (const rec of rows) {
+      if (!rec || typeof rec !== 'object' || rec.type !== 'consume') continue;
+      const reason = String(rec.reason || '');
+      let sourceType = '';
+      if (reason.startsWith('使用智能体：')) sourceType = 'agent';
+      else if (reason.startsWith('运行工作流：')) sourceType = 'workflow';
+      else continue;
+      const uid = String(rec.userId || '');
+      if (!uid) continue;
+      const meta = rec.meta && typeof rec.meta === 'object' ? rec.meta : {};
+      const totalTokens = Number(meta.totalTokens);
+      const entry = {
+        ts: Date.parse(rec.createdAt || '') || 0,
+        amount: Number(rec.amount) || 0,
+        tokens: Number.isFinite(totalTokens) ? totalTokens : null,
+        sourceType,
+        sourceId: String(meta.agentId || meta.workflowId || ''),
+        reasonName: reason.slice(reason.indexOf('：') + 1).trim(),
+      };
+      if (!byUser.has(uid)) byUser.set(uid, []);
+      byUser.get(uid).push(entry);
+    }
+  }
+  return byUser;
+}
+
+function matchHistoryCompute(history, sourceType, sourceId, sourceName, computeByUser) {
+  const uid = String(history.userId || '');
+  const list = computeByUser.get(uid);
+  if (!list || !list.length) return null;
+  const ts = Date.parse(history.createdAt || history.updatedAt || '') || 0;
+  if (!ts) return null;
+  let best = null;
+  for (const item of list) {
+    if (item.sourceType !== sourceType) continue;
+    const diff = Math.abs(item.ts - ts);
+    if (diff > 5000) continue;
+    const idMatch = !!(sourceId && item.sourceId && String(item.sourceId) === String(sourceId));
+    const nameMatch = !!(sourceName && item.reasonName && item.reasonName === sourceName);
+    if (sourceId && item.sourceId && !idMatch) continue;
+    if (!idMatch && !nameMatch) continue;
+    if (!best || diff < best.diff) best = { ...item, diff };
+  }
+  return best;
+}
+
+
 /**
  * 用户是否具备使用「VIP 专享」智能体/工作流的资格。
  * 判定口径的唯一实现在 server/plan-access.mjs（试用中 / 已过期 / 无套餐一律无资格），
@@ -5813,22 +5954,14 @@ const server = http.createServer(async (req, res) => {
         }
 
         const userIds = [...new Set(assets.map(item => String(item.userId || '')).filter(Boolean))];
-        const userEntries = await Promise.all(userIds.map(async (userId) => {
-          const record = await KV.kvGet('user_' + sanitizeId(userId));
-          return [userId, record && typeof record === 'object' ? {
-            name: String(record.name || record.nickname || ''),
-            email: String(record.email || ''),
-            phone: String(record.phone || ''),
-          } : { name: '', email: '', phone: '' }];
-        }));
-        const users = new Map(userEntries);
+        const users = await loadAdminUserProfiles(userIds);
         const matchesType = (item) => type === 'all'
           || item.type === type
           || (type === 'copy' && item.type === 'soft');
         const matchesSearch = (item) => {
           if (!search) return true;
           const user = users.get(String(item.userId || '')) || {};
-          return [item.name, item.content, item.sourceName, item.userId, user.name, user.email, user.phone]
+          return [item.name, item.content, item.sourceName, item.userId, user.nickname, user.email, user.phone]
             .some(value => String(value || '').toLowerCase().includes(search));
         };
         const filtered = assets
@@ -5851,7 +5984,8 @@ const server = http.createServer(async (req, res) => {
             sourceName: item.sourceName,
             duration: item.duration,
             createdAt: item.createdAt,
-            userName: user.name,
+            userName: user.nickname,
+            userPhone: user.phone,
             userEmail: user.email,
           };
         });
@@ -5861,6 +5995,103 @@ const server = http.createServer(async (req, res) => {
         console.error('[admin-assets:list] CRASH err=' + (e && (e.stack || e.message || e)));
         res.statusCode = 500;
         res.end(JSON.stringify({ ok: false, msg: 'admin assets list failed' }));
+        return;
+      }
+    }
+    // ============ 后台：AI 使用记录（按天归集智能体 + 工作流历史）============
+    // 资产库只保存用户主动入库/网页端任务记录，会遗漏小程序、早期版本等只留在 hist_ 的使用历史。
+    // 这里直接读取全部 hist_ 使用历史，关联注册用户（昵称 + 手机号）并补齐算力消耗，供后台按天展示。
+    if (p === '/api/admin/usage-records' && req.method === 'GET') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const s = getSession(req);
+        if (!isAdminSession(s)) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ ok: false, msg: 'admin authentication required' }));
+          return;
+        }
+        const keys = await KV.kvList('hist_', 0);
+        const rawEntries = [];
+        for (let offset = 0; offset < keys.length; offset += 100) {
+          const batch = await Promise.all(keys.slice(offset, offset + 100).map((key) => KV.kvGet(key).catch(() => null)));
+          for (const rec of batch) {
+            if (rec && typeof rec === 'object') rawEntries.push(rec);
+          }
+        }
+        const [agentsRaw, workflowsRaw, computeByUser] = await Promise.all([
+          KV.kvGet('agents').catch(() => null),
+          KV.kvGet('workflows').catch(() => null),
+          loadAdminComputeUsageByUser().catch(() => new Map()),
+        ]);
+        const agentNames = adminConfigNameMap(agentsRaw);
+        const workflowNames = adminConfigNameMap(workflowsRaw);
+        const userProfiles = await loadAdminUserProfiles(rawEntries.map((rec) => rec.userId));
+        const items = rawEntries.map((history) => {
+          const isWorkflow = !!(history.workflowId || history.workflowName || String(history.type || '').toLowerCase() === 'workflow');
+          const sourceType = isWorkflow ? 'workflow' : 'agent';
+          const sourceId = String((isWorkflow ? history.workflowId : history.agentId) || '').trim();
+          const sourceName = String((isWorkflow ? history.workflowName : history.agentName) || '').trim()
+            || (isWorkflow ? workflowNames.get(sourceId) : agentNames.get(sourceId))
+            || sourceId
+            || (isWorkflow ? '未命名工作流' : '未命名智能体');
+          const uid = String(history.userId || '');
+          const profile = userProfiles.get(uid) || { nickname: '', phone: '', email: '' };
+          const rawTime = history.createdAt || history.updatedAt || history.time || history.timestamp || '';
+          const ts = typeof rawTime === 'number' ? rawTime : (Date.parse(rawTime) || Number(history.createdAt) || 0);
+          const createdAt = ts > 0 ? new Date(ts).toISOString() : String(rawTime || '');
+          const day = ts > 0 ? new Date(ts + 8 * 60 * 60 * 1000).toISOString().slice(0, 10) : '未知日期';
+          const rawCost = Number(history.cost);
+          const hasCost = history.cost !== undefined && history.cost !== null && history.cost !== ''
+            && Number.isFinite(rawCost);
+          const rawTokens = Number(history.tokens);
+          const hasTokens = history.tokens !== undefined && history.tokens !== null && history.tokens !== ''
+            && Number.isFinite(rawTokens);
+          let cost = hasCost ? rawCost : 0;
+          let tokens = hasTokens ? rawTokens : null;
+          if (!hasCost || !hasTokens) {
+            const matched = matchHistoryCompute(history, sourceType, sourceId, sourceName, computeByUser);
+            if (matched) {
+              if (!hasCost) cost = matched.amount;
+              if (!hasTokens && matched.tokens !== null) tokens = matched.tokens;
+            }
+          }
+          const roundCount = Number(history.roundCount)
+            || (Array.isArray(history.messages) ? history.messages.filter((m) => m && m.role === 'user').length : 0)
+            || 1;
+          return {
+            id: history.id,
+            userId: uid,
+            userName: profile.nickname,
+            userPhone: profile.phone,
+            sourceType,
+            sourceId,
+            sourceName,
+            title: clipAdminText(history.title || previewHistoryPrompt(history) || sourceName, 80),
+            promptPreview: previewHistoryPrompt(history),
+            contentPreview: previewHistoryContent(history),
+            cost,
+            tokens,
+            roundCount,
+            createdAt,
+            day,
+            sortTs: ts,
+          };
+        }).sort((a, b) => (b.sortTs - a.sortTs) || String(b.createdAt).localeCompare(String(a.createdAt)));
+        const totalCost = items.reduce((sum, item) => sum + (Number(item.cost) || 0), 0);
+        const totalTokens = items.reduce((sum, item) => sum + (Number(item.tokens) || 0), 0);
+        res.end(JSON.stringify({
+          ok: true,
+          items: items.map(({ sortTs, ...item }) => item),
+          total: items.length,
+          totalCost,
+          totalTokens,
+        }));
+        return;
+      } catch (e) {
+        console.error('[admin-usage-records] CRASH err=' + (e && (e.stack || e.message || e)));
+        res.statusCode = 500;
+        res.end(JSON.stringify({ ok: false, msg: '使用记录加载失败' }));
         return;
       }
     }

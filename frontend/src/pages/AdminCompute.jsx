@@ -1,7 +1,7 @@
 import { useStore, formatPlanDate } from '../store.jsx';
 import { useState, useEffect, useRef } from 'react';
 import { ArrowUpRight, ArrowDownRight, Package, Plus, Pencil, Trash2, ToggleLeft, ToggleRight, Search, User, Check } from 'lucide-react';
-import { AdminPageHeader, AdminPagination, Card, Modal, PrimaryButton, SecondaryButton, Toggle } from '../adminUI.jsx';
+import { AdminPageHeader, AdminPagination, Card, Modal, PrimaryButton, SecondaryButton, Toggle, adminUserContact } from '../adminUI.jsx';
 
 export default function AdminCompute() {
   const { computeRecords, computePackages, adminUsers, addComputePackage, updateComputePackage, deleteComputePackage, togglePackagePublished, rechargeUserPoints, adminUser, rechargeInfo, saveRechargeInfo: persistRechargeInfo, refreshAllAdminLists, refreshAllConfig } = useStore();
@@ -235,7 +235,8 @@ export default function AdminCompute() {
           </thead>
           <tbody>
             {pagedRecords.map(r => {
-              const user = adminUsers.find(u => u.id === r.userId);
+              const user = adminUsers.find(u => String(u.id) === String(r.userId));
+              const contact = adminUserContact(user, r.userId);
               return (
                 <tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50">
                   <td className="px-5 py-3">
@@ -244,7 +245,7 @@ export default function AdminCompute() {
                       {r.type === 'consume' ? '消耗' : '充值'}
                     </span>
                   </td>
-                  <td className="px-5 py-3 text-slate-600">{user?.name || r.userId}</td>
+                  <td className="px-5 py-3 text-slate-600">{contact.phoneFirstLabel}</td>
                   <td className="px-5 py-3 text-slate-700">{r.title || r.reason}{r.meta?.totalTokens != null ? ` · ${r.meta.totalTokens} token（估）` : ''}</td>
                   <td className={`px-5 py-3 font-semibold ${r.type === 'consume' ? 'text-rose-600' : 'text-emerald-600'}`}>{r.type === 'consume' ? '-' : '+'}{r.amount} 点</td>
                   <td className="px-5 py-3 text-slate-500 text-xs">{new Date(r.createdAt).toLocaleString()}</td>
