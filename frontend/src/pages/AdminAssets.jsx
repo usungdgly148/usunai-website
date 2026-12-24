@@ -61,42 +61,13 @@ function formatDayLabel(day) {
   } catch { return day; }
 }
 
-function historyMessageText(msg) {
-  if (!msg || typeof msg !== 'object') return '';
-  if (typeof msg.content === 'string' && msg.content.trim()) return msg.content;
-  if (typeof msg.text === 'string' && msg.text.trim()) return msg.text;
-  return '';
-}
-
-function usageDetailText(item, record) {
-  if (!record) return item.contentPreview || '';
-  if (typeof record.content === 'string' && record.content.trim()) return record.content;
-  const result = record.result;
-  if (typeof result === 'string' && result.trim()) return result;
-  if (result && typeof result === 'object') {
-    if (typeof result.text === 'string' && result.text.trim()) return result.text;
-    try { return JSON.stringify(result, null, 2); } catch { /* ignore */ }
-  }
-  if (Array.isArray(record.messages)) {
-    for (let i = record.messages.length - 1; i >= 0; i -= 1) {
-      const msg = record.messages[i];
-      if (msg && msg.role === 'assistant' && historyMessageText(msg).trim()) return historyMessageText(msg);
-    }
-  }
-  return item.contentPreview || '';
-}
-
 function UsageDetailModal({ selected, onClose }) {
   const item = selected.item;
-  const record = selected.record;
+  const detail = selected.detail;
   const contact = adminUserContact({ name: item.userName, phone: item.userPhone }, item.userId);
   const sourceLabel = item.sourceType === 'workflow' ? '工作流' : '智能体';
-  const prompt = (record && typeof record.userPrompt === 'string' && record.userPrompt.trim())
-    || (record && Array.isArray(record.messages)
-      ? (historyMessageText(record.messages.find((m) => m && m.role === 'user' && historyMessageText(m).trim())) || '')
-      : '')
-    || item.promptPreview || '';
-  const fullText = usageDetailText(item, record);
+  const prompt = (detail && detail.prompt) || item.promptPreview || '';
+  const fullText = (detail && detail.content) || item.contentPreview || '';
   return (
     <Modal onClose={onClose}>
       <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
@@ -371,19 +342,27 @@ export default function AdminAssets() {
   };
 
   const openUsageDetail = async (item) => {
-    setUsageDetail({ item, record: null, loading: true, error: '' });
+    setUsageDetail({ item, detail: null, loading: true, error: '' });
+    const ref = item && item.detailRef;
+    if (!ref || !ref.kind) {
+      setUsageDetail((prev) => (prev && prev.item === item
+        ? { ...prev, detail: { content: item.contentPreview || '', prompt: item.promptPreview || '' }, loading: false }
+        : prev));
+      return;
+    }
     try {
-      const response = await adminFetch('/api/admin/data/get-records', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'history', ids: [item.id] }),
-      });
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(ref)) {
+        if (value !== null && value !== undefined && value !== '') params.set(key, String(value));
+      }
+      const response = await adminFetch(`/api/admin/usage-records/detail?${params.toString()}`);
       const result = await response.json().catch(() => null);
       if (!response.ok || !result || !result.ok) {
         throw new Error((result && result.msg) || `HTTP ${response.status}`);
       }
-      const record = Array.isArray(result.items) ? result.items[0] : null;
-      setUsageDetail((prev) => (prev && prev.item === item ? { ...prev, record: record || null, loading: false } : prev));
+      setUsageDetail((prev) => (prev && prev.item === item
+        ? { ...prev, detail: { content: result.content || '', prompt: result.prompt || '' }, loading: false }
+        : prev));
     } catch (error) {
       setUsageDetail((prev) => (prev && prev.item === item
         ? { ...prev, loading: false, error: (error && error.message) || '完整记录加载失败' }

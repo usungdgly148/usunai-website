@@ -1009,6 +1009,42 @@ async function recordServerCharge(userId, amount, reason, meta, { allowPartial =
   });
 }
 
+// 每次 AI 任务完成（智能体回答 / 工作流运行）都落一条内容记录，以算力流水 id 为唯一键。
+// 后台「使用记录」以算力流水为主账本，本记录负责补齐/固化该次回答的正文与输入，
+// 避免客户端历史被覆盖（小程序单会话只保留一份 hist_）导致内容丢失。
+function completionRecordKey(userId, computeId) {
+  return 'completion_' + sanitizeIdSafe(userId) + '_' + sanitizeIdSafe(computeId);
+}
+async function saveCompletionRecord(record) {
+  try {
+    const computeId = String((record && record.computeId) || '').trim();
+    const userId = String((record && record.userId) || '').trim();
+    const content = String((record && record.content) || '').trim();
+    if (!computeId || !userId || !content) return false;
+    const createdAt = record.createdAt || new Date().toISOString();
+    const entry = {
+      id: computeId,
+      computeId,
+      userId,
+      sourceType: record.sourceType === 'workflow' ? 'workflow' : 'agent',
+      sourceId: String(record.sourceId || ''),
+      sourceName: String(record.sourceName || ''),
+      title: String(record.title || ''),
+      prompt: String(record.prompt || ''),
+      content,
+      cost: Number(record.cost) || 0,
+      tokens: Number.isFinite(Number(record.tokens)) ? Number(record.tokens) : null,
+      createdAt,
+      createdAtMs: Date.parse(createdAt) || Date.now(),
+    };
+    await KV.kvPut(completionRecordKey(userId, computeId), entry);
+    return true;
+  } catch (e) {
+    console.warn('[completion] save failed:', e && (e.message || e));
+    return false;
+  }
+}
+
 function getPlanValidity(user) {
   if (!user || !user.planValidFrom) return { expired: false, validTo: null };
   if (Number(user.planValidDays) === 0) return { expired: false, validTo: null };
@@ -1890,6 +1926,19 @@ async function handleNativeChat(res, session, cfg, body) {
       { role: 'assistant', content: answer },
     ], cfg.contextMaxTokens);
     await KV.kvPut(key, { agentId: cfg.id, userId: session.userId, sessionId, messages: nextMessages, updatedAt: completedAt });
+    await saveCompletionRecord({
+      computeId: charge.computeRecord && charge.computeRecord.id ? charge.computeRecord.id : computeId,
+      userId: session.userId,
+      sourceType: 'agent',
+      sourceId: cfg.id || body.agentId,
+      sourceName: cfg.name || cfg.id || body.agentId,
+      title: message.slice(0, 80),
+      prompt: message,
+      content: answer,
+      cost: charge.chargedPoints,
+      tokens: exact.totalTokens,
+      createdAt: completedAt,
+    });
     emit('usage', { ...exact, points: charge.chargedPoints, billablePoints: exact.points, shortfallPoints: charge.shortfallPoints, partialCharge: charge.shortfallPoints > 0, balance: charge.points, reasoningTokens: Number(usage?.completion_tokens_details?.reasoning_tokens) || 0 });
   }
   if (!res.writableEnded && !res.destroyed) res.end();
@@ -1950,6 +1999,19 @@ function attachAgentBilling(res, session, cfg, body) {
       originalWrite(`event: message\ndata: ${JSON.stringify({ type: 'error', content: { error: charge.reason === 'insufficient' ? '算力不足，本次结果未计入记录，请充值后再试' : '计费记录写入失败，请稍后重试' } })}\n\n`);
       return originalEnd(chunk, ...args);
     }
+    await saveCompletionRecord({
+      computeId: charge.computeRecord && charge.computeRecord.id ? charge.computeRecord.id : '',
+      userId: session.userId,
+      sourceType: 'agent',
+      sourceId: body.agentId,
+      sourceName: cfg.name || body.agentId,
+      title: String(message || '').slice(0, 80),
+      prompt: message,
+      content: answer,
+      cost: charge.chargedPoints,
+      tokens: usage.totalTokens,
+      createdAt: (charge.computeRecord && charge.computeRecord.createdAt) || new Date().toISOString(),
+    });
     originalWrite(`event: message\ndata: ${JSON.stringify({ type: 'usage', content: { usage: { ...usage, points: charge.chargedPoints, billablePoints: usage.points, shortfallPoints: charge.shortfallPoints, partialCharge: charge.shortfallPoints > 0, balance: charge.points } } })}\n\n`);
     return originalEnd(chunk, ...args);
   };
@@ -2099,13 +2161,6 @@ function clipAdminText(value, maxLength) {
   return text.length > maxLength ? text.slice(0, maxLength) : text;
 }
 
-function historyMessageText(msg) {
-  if (!msg || typeof msg !== 'object') return '';
-  if (typeof msg.content === 'string' && msg.content.trim()) return msg.content;
-  if (typeof msg.text === 'string' && msg.text.trim()) return msg.text;
-  return '';
-}
-
 function previewHistoryPrompt(record) {
   if (typeof record.userPrompt === 'string' && record.userPrompt.trim()) return clipAdminText(record.userPrompt, 160);
   if (Array.isArray(record.messages)) {
@@ -2154,56 +2209,451 @@ function adminConfigNameMap(raw) {
   return map;
 }
 
-// 算力流水按用户归档，用于给缺少 cost/tokens 的历史记录补齐当次消耗。
-async function loadAdminComputeUsageByUser() {
-  const byUser = new Map();
-  const keys = await KV.kvList('compute_', 0);
-  for (let offset = 0; offset < keys.length; offset += 100) {
-    const rows = await Promise.all(keys.slice(offset, offset + 100).map((key) => KV.kvGet(key).catch(() => null)));
-    for (const rec of rows) {
-      if (!rec || typeof rec !== 'object' || rec.type !== 'consume') continue;
-      const reason = String(rec.reason || '');
-      let sourceType = '';
-      if (reason.startsWith('使用智能体：')) sourceType = 'agent';
-      else if (reason.startsWith('运行工作流：')) sourceType = 'workflow';
-      else continue;
-      const uid = String(rec.userId || '');
-      if (!uid) continue;
-      const meta = rec.meta && typeof rec.meta === 'object' ? rec.meta : {};
-      const totalTokens = Number(meta.totalTokens);
-      const entry = {
-        ts: Date.parse(rec.createdAt || '') || 0,
-        amount: Number(rec.amount) || 0,
-        tokens: Number.isFinite(totalTokens) ? totalTokens : null,
-        sourceType,
-        sourceId: String(meta.agentId || meta.workflowId || ''),
-        reasonName: reason.slice(reason.indexOf('：') + 1).trim(),
-      };
-      if (!byUser.has(uid)) byUser.set(uid, []);
-      byUser.get(uid).push(entry);
-    }
-  }
-  return byUser;
+function positiveNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function matchHistoryCompute(history, sourceType, sourceId, sourceName, computeByUser) {
-  const uid = String(history.userId || '');
-  const list = computeByUser.get(uid);
-  if (!list || !list.length) return null;
-  const ts = Date.parse(history.createdAt || history.updatedAt || '') || 0;
-  if (!ts) return null;
-  let best = null;
-  for (const item of list) {
-    if (item.sourceType !== sourceType) continue;
-    const diff = Math.abs(item.ts - ts);
-    if (diff > 5000) continue;
-    const idMatch = !!(sourceId && item.sourceId && String(item.sourceId) === String(sourceId));
-    const nameMatch = !!(sourceName && item.reasonName && item.reasonName === sourceName);
-    if (sourceId && item.sourceId && !idMatch) continue;
-    if (!idMatch && !nameMatch) continue;
-    if (!best || diff < best.diff) best = { ...item, diff };
+function usageTextKey(userId, sourceType, content) {
+  const text = String(content || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return crypto.createHash('sha1').update(String(userId || '') + '|' + String(sourceType || '') + '|' + text).digest('hex');
+}
+
+function historyMessageText(msg) {
+  if (!msg || typeof msg !== 'object') return '';
+  if (typeof msg.content === 'string' && msg.content.trim()) return msg.content;
+  if (typeof msg.text === 'string' && msg.text.trim()) return msg.text;
+  return '';
+}
+
+function historyResultText(record) {
+  if (!record || typeof record !== 'object') return '';
+  if (typeof record.content === 'string' && record.content.trim()) return record.content;
+  if (record.result !== undefined && record.result !== null) {
+    if (typeof record.result === 'string' && record.result.trim()) return record.result;
+    if (typeof record.result === 'object') {
+      const result = record.result;
+      if (typeof result.text === 'string' && result.text.trim()) return result.text;
+      if (typeof result.content === 'string' && result.content.trim()) return result.content;
+      try { return JSON.stringify(result, null, 2); } catch { /* ignore */ }
+    }
   }
-  return best;
+  if (Array.isArray(record.messages)) {
+    for (let i = record.messages.length - 1; i >= 0; i -= 1) {
+      const msg = record.messages[i];
+      if (msg && msg.role === 'assistant' && historyMessageText(msg).trim()) return historyMessageText(msg);
+    }
+  }
+  return '';
+}
+
+function historyPromptText(record) {
+  if (!record || typeof record !== 'object') return '';
+  if (typeof record.userPrompt === 'string' && record.userPrompt.trim()) return record.userPrompt;
+  if (Array.isArray(record.messages)) {
+    const firstUser = record.messages.find((m) => m && m.role === 'user' && historyMessageText(m).trim());
+    if (firstUser) return historyMessageText(firstUser);
+  }
+  if (record.inputs && typeof record.inputs === 'object') {
+    try { return JSON.stringify(record.inputs, null, 2); } catch { /* ignore */ }
+  }
+  return typeof record.title === 'string' ? record.title : '';
+}
+
+function assetContentText(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (typeof item.content === 'string' && item.content.trim()) return item.content;
+  const result = item.result;
+  if (typeof result === 'string' && result.trim()) return result;
+  if (result && typeof result === 'object') {
+    if (typeof result.text === 'string' && result.text.trim()) return result.text;
+    if (typeof result.content === 'string' && result.content.trim()) return result.content;
+    try { return JSON.stringify(result, null, 2); } catch { /* ignore */ }
+  }
+  return '';
+}
+
+function assetPromptText(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (item.inputs && typeof item.inputs === 'object') {
+    if (typeof item.inputs.prompt === 'string' && item.inputs.prompt.trim()) return item.inputs.prompt;
+    try { return JSON.stringify(item.inputs, null, 2); } catch { /* ignore */ }
+  }
+  return typeof item.userPrompt === 'string' ? item.userPrompt : '';
+}
+
+async function kvFetchPrefixEntries(prefix) {
+  const keys = await KV.kvList(prefix, 0);
+  const entries = [];
+  for (let offset = 0; offset < keys.length; offset += 100) {
+    const batchKeys = keys.slice(offset, offset + 100);
+    const values = await Promise.all(batchKeys.map((key) => KV.kvGet(key).catch(() => null)));
+    for (let i = 0; i < batchKeys.length; i += 1) entries.push([batchKeys[i], values[i]]);
+  }
+  return entries;
+}
+
+function usageSourceCompatible(row, cand) {
+  if (row.sourceType !== cand.sourceType) return false;
+  const rid = String(row.sourceId || '').trim();
+  const cid = String(cand.sourceId || '').trim();
+  if (rid && cid) return rid === cid;
+  const rn = String(row.sourceName || '').trim();
+  const cn = String(cand.sourceName || '').trim();
+  if (rn && cn) return rn === cn;
+  if (!rid && !cid) return true;
+  // 一侧有 id、另一侧没有时，只要名称不冲突就允许匹配（老记录可能只存了名称或只存了 id）。
+  return !rn || !cn || rn === cn;
+}
+
+// 以算力流水（compute_ 中 consume 且 reason 为智能体/工作流）为主账本：
+// 每条流水 = 一次 AI 任务完成 = 一条资产管理使用记录；再从 completion_ / assets_ / hist_ / native_chat_
+// 归集对应的用户输入与 AI 输出，保证多轮对话按回答次数展开、算力与 token 和算力中心逐条一致。
+function buildAdminUsageRows({ computeEntries, completionEntries, assetEntries, historyEntries, nativeEntries, agentNames, workflowNames }) {
+  const rows = [];
+  const rowByComputeId = new Map();
+  const MAX_MATCH_DIFF = 30 * 60 * 1000;
+  const toIso = (ts, fallback) => (ts > 0 ? new Date(ts).toISOString() : String(fallback || ''));
+  const dayOf = (ts) => (ts > 0 ? new Date(ts + 8 * 60 * 60 * 1000).toISOString().slice(0, 10) : '未知日期');
+  const sourceLabel = (sourceType, sourceId, sourceName) => String(sourceName || '').trim()
+    || (sourceType === 'workflow' ? workflowNames.get(String(sourceId || '')) : agentNames.get(String(sourceId || '')))
+    || String(sourceId || '')
+    || (sourceType === 'workflow' ? '未命名工作流' : '未命名智能体');
+
+  for (const [, rec] of computeEntries) {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec) || rec.type !== 'consume') continue;
+    const reason = String(rec.reason || '');
+    let sourceType = '';
+    let sourceName = '';
+    if (reason.startsWith('使用智能体：')) { sourceType = 'agent'; sourceName = reason.slice('使用智能体：'.length).trim(); }
+    else if (reason.startsWith('运行工作流：')) { sourceType = 'workflow'; sourceName = reason.slice('运行工作流：'.length).trim(); }
+    else continue;
+    const uid = String(rec.userId || '');
+    if (!uid) continue;
+    const meta = rec.meta && typeof rec.meta === 'object' ? rec.meta : {};
+    const sourceId = String((sourceType === 'workflow' ? meta.workflowId : meta.agentId) || '').trim();
+    let tokens = positiveNumber(meta.totalTokens);
+    if (tokens == null) {
+      const io = (Number(meta.inputTokens) || 0) + (Number(meta.outputTokens) || 0);
+      tokens = io > 0 ? io : null;
+    }
+    const ts = Date.parse(rec.createdAt || '') || (typeof rec.createdAt === 'number' ? rec.createdAt : 0) || 0;
+    const computeId = String(rec.id || '');
+    const row = {
+      id: computeId || ('compute_' + rows.length),
+      computeId,
+      userId: uid,
+      sourceType,
+      sourceId,
+      sourceName: sourceLabel(sourceType, sourceId, sourceName),
+      ts,
+      createdAt: toIso(ts, rec.createdAt),
+      day: dayOf(ts),
+      cost: Number(rec.amount) || 0,
+      tokens,
+      content: '',
+      prompt: '',
+      title: '',
+      detailRef: null,
+      legacy: false,
+      matched: false,
+    };
+    rows.push(row);
+    if (computeId) rowByComputeId.set(computeId, row);
+  }
+
+  // 1) 服务端落库的 completion_ 记录：按 computeId 精确关联，优先于任何时间推断。
+  const completionByCompute = new Map();
+  for (const [, comp] of completionEntries) {
+    if (!comp || typeof comp !== 'object' || Array.isArray(comp)) continue;
+    const cid = String(comp.computeId || comp.id || '');
+    if (cid) completionByCompute.set(cid, comp);
+  }
+  for (const [cid, comp] of completionByCompute) {
+    const row = rowByComputeId.get(cid);
+    if (!row) continue;
+    const content = String(comp.content || '');
+    if (!content.trim()) continue;
+    row.content = content;
+    row.prompt = String(comp.prompt || '');
+    row.title = String(comp.title || '');
+    row.detailRef = { kind: 'completion', userId: row.userId, computeId: cid };
+    row.matched = true;
+    if ((row.tokens == null || row.tokens <= 0) && positiveNumber(comp.tokens) != null) row.tokens = Number(comp.tokens);
+  }
+
+  const candidates = [];
+  const pushCandidate = (cand) => {
+    if (!cand || !cand.userId || !String(cand.content || '').trim()) return;
+    candidates.push({ used: false, ts: 0, hasExplicitTs: false, sessionUpdated: 0, order: 0, ...cand });
+  };
+
+  // 2) 网页端/服务端资产任务记录（task）：自带 prompt、content、cost、tokens、createdAt。
+  for (const [key, value] of assetEntries) {
+    if (!Array.isArray(value)) continue;
+    const keyUid = key.startsWith('assets_') ? key.slice('assets_'.length) : '';
+    for (const item of value) {
+      if (!item || typeof item !== 'object' || item.type !== 'task') continue;
+      const uid = String(item.userId || keyUid);
+      if (!uid) continue;
+      const sourceType = item.sourceType === 'workflow' ? 'workflow' : 'agent';
+      const sourceId = String(item.sourceId || '');
+      const content = assetContentText(item);
+      if (!content.trim()) continue;
+      const ts = Date.parse(item.createdAt || '') || 0;
+      pushCandidate({
+        userId: uid,
+        sourceType,
+        sourceId,
+        sourceName: String(item.sourceName || item.name || ''),
+        ts,
+        hasExplicitTs: ts > 0,
+        origin: 'asset',
+        content,
+        prompt: assetPromptText(item),
+        title: String(item.name || ''),
+        cost: positiveNumber(item.cost),
+        tokens: positiveNumber(item.tokens),
+        detailRef: { kind: 'asset', userId: uid, assetId: String(item.id || '') },
+      });
+    }
+  }
+
+  // 3) 历史记录：工作流整条 = 一次完成；智能体会话按 assistant 消息逐条展开（多轮 N 条回答 = N 条候选）。
+  let histOrder = 0;
+  for (const [, history] of historyEntries) {
+    if (!history || typeof history !== 'object' || Array.isArray(history)) continue;
+    const uid = String(history.userId || '');
+    if (!uid) continue;
+    const isWorkflow = !!(history.workflowId || history.workflowName || String(history.type || '').toLowerCase() === 'workflow');
+    const topTs = Date.parse(history.createdAt || history.updatedAt || history.time || history.timestamp || '') || 0;
+    if (isWorkflow) {
+      const sourceId = String(history.workflowId || '');
+      const content = historyResultText(history);
+      if (!content.trim()) continue;
+      pushCandidate({
+        userId: uid,
+        sourceType: 'workflow',
+        sourceId,
+        sourceName: String(history.workflowName || ''),
+        ts: topTs,
+        hasExplicitTs: topTs > 0,
+        origin: 'history',
+        content,
+        prompt: historyPromptText(history),
+        title: String(history.title || ''),
+        cost: positiveNumber(history.cost),
+        tokens: positiveNumber(history.tokens),
+        detailRef: { kind: 'history', id: history.id, userId: uid },
+        order: histOrder++,
+      });
+      continue;
+    }
+    const sourceId = String(history.agentId || '');
+    const msgs = Array.isArray(history.messages) ? history.messages : [];
+    let prompt = '';
+    for (let idx = 0; idx < msgs.length; idx += 1) {
+      const msg = msgs[idx];
+      if (!msg || typeof msg !== 'object') continue;
+      if (msg.role === 'user') {
+        const text = historyMessageText(msg);
+        if (text.trim()) prompt = text;
+        continue;
+      }
+      if (msg.role !== 'assistant') continue;
+      const content = historyMessageText(msg);
+      if (!content.trim()) continue;
+      const msgTs = Date.parse(msg.createdAt || '') || 0;
+      const usage = msg.usage && typeof msg.usage === 'object' ? msg.usage : {};
+      pushCandidate({
+        userId: uid,
+        sourceType: 'agent',
+        sourceId,
+        sourceName: String(history.agentName || ''),
+        ts: msgTs || topTs,
+        hasExplicitTs: msgTs > 0,
+        origin: 'history',
+        content,
+        prompt: prompt || String(history.userPrompt || history.title || ''),
+        title: String(history.title || ''),
+        cost: positiveNumber(usage.points) || positiveNumber(history.cost),
+        tokens: positiveNumber(usage.totalTokens) || positiveNumber(history.tokens),
+        detailRef: { kind: 'history', id: history.id, userId: uid, index: idx },
+        order: histOrder++,
+      });
+    }
+  }
+
+  // 4) 原生模型会话（native_chat_）：保留完整的逐轮 assistant 正文，但消息本身无时间戳，
+  //    先按内容去重并匹配带时间戳的记录，剩余的按同一用户/智能体的算力流水顺序一一对应。
+  for (const [key, conv] of nativeEntries) {
+    if (!conv || typeof conv !== 'object' || Array.isArray(conv)) continue;
+    const uid = String(conv.userId || '');
+    const sourceId = String(conv.agentId || '');
+    if (!uid || !sourceId) continue;
+    const msgs = Array.isArray(conv.messages) ? conv.messages : [];
+    const sessionUpdated = Date.parse(conv.updatedAt || conv.createdAt || '') || 0;
+    let prompt = '';
+    for (let idx = 0; idx < msgs.length; idx += 1) {
+      const msg = msgs[idx];
+      if (!msg || typeof msg !== 'object') continue;
+      if (msg.role === 'user') {
+        const text = historyMessageText(msg);
+        if (text.trim()) prompt = text;
+        continue;
+      }
+      if (msg.role !== 'assistant') continue;
+      const content = historyMessageText(msg);
+      if (!content.trim()) continue;
+      pushCandidate({
+        userId: uid,
+        sourceType: 'agent',
+        sourceId,
+        sourceName: '',
+        ts: 0,
+        hasExplicitTs: false,
+        origin: 'native',
+        sessionUpdated,
+        order: idx,
+        content,
+        prompt,
+        title: '',
+        cost: null,
+        tokens: null,
+        detailRef: { kind: 'native', key, index: idx },
+      });
+    }
+  }
+
+  const matchedKeys = new Set();
+  const assign = (row, cand) => {
+    row.matched = true;
+    row.content = cand.content;
+    row.prompt = cand.prompt || row.prompt;
+    row.title = cand.title || row.title;
+    row.detailRef = cand.detailRef;
+    if ((row.tokens == null || row.tokens <= 0) && cand.tokens != null) row.tokens = cand.tokens;
+    cand.used = true;
+    const key = usageTextKey(row.userId, row.sourceType, cand.content);
+    if (key) matchedKeys.add(key);
+  };
+
+  // 5) 带时间内容的候选 ↔ 算力流水：全局按时间差从小到大一一配对（最近优先）。
+  const timedCandidates = candidates.filter((cand) => cand.ts > 0);
+  const pairs = [];
+  for (let ri = 0; ri < rows.length; ri += 1) {
+    const row = rows[ri];
+    if (row.matched || !(row.ts > 0)) continue;
+    for (let ci = 0; ci < timedCandidates.length; ci += 1) {
+      const cand = timedCandidates[ci];
+      if (cand.userId !== row.userId) continue;
+      if (!usageSourceCompatible(row, cand)) continue;
+      const diff = Math.abs(cand.ts - row.ts);
+      if (diff > MAX_MATCH_DIFF) continue;
+      const score = diff + (cand.hasExplicitTs ? 0 : 60000);
+      pairs.push({ score, ri, ci });
+    }
+  }
+  pairs.sort((a, b) => a.score - b.score);
+  for (const pair of pairs) {
+    const row = rows[pair.ri];
+    const cand = timedCandidates[pair.ci];
+    if (row.matched || cand.used) continue;
+    const key = usageTextKey(row.userId, row.sourceType, cand.content);
+    if (key && matchedKeys.has(key)) { cand.used = true; continue; }
+    assign(row, cand);
+  }
+  for (const cand of candidates) {
+    if (cand.used) continue;
+    const key = usageTextKey(cand.userId, cand.sourceType, cand.content);
+    if (key && matchedKeys.has(key)) cand.used = true;
+  }
+
+  // 6) 无时间戳候选（native_chat_ 的逐轮正文）按会话/顺序回填尚未匹配的流水（从最新一轮倒序配对）。
+  const unmatchedRowsByKey = new Map();
+  for (const row of rows) {
+    if (row.matched) continue;
+    const key = row.userId + '|' + row.sourceType;
+    if (!unmatchedRowsByKey.has(key)) unmatchedRowsByKey.set(key, []);
+    unmatchedRowsByKey.get(key).push(row);
+  }
+  const untimedByKey = new Map();
+  for (const cand of candidates) {
+    if (cand.used || cand.ts > 0) continue;
+    const key = cand.userId + '|' + cand.sourceType;
+    if (!untimedByKey.has(key)) untimedByKey.set(key, []);
+    untimedByKey.get(key).push(cand);
+  }
+  for (const [key, candList] of untimedByKey) {
+    const rowList = unmatchedRowsByKey.get(key);
+    if (!rowList || !rowList.length) continue;
+    rowList.sort((a, b) => (a.ts - b.ts) || String(a.computeId).localeCompare(String(b.computeId)));
+    const sortedCands = candList.slice().sort((a, b) => (a.sessionUpdated - b.sessionUpdated) || (a.order - b.order));
+    const usedCands = new Set();
+    for (let ri = rowList.length - 1; ri >= 0; ri -= 1) {
+      const row = rowList[ri];
+      if (row.matched) continue;
+      let picked = -1;
+      for (let ci = sortedCands.length - 1; ci >= 0; ci -= 1) {
+        const cand = sortedCands[ci];
+        if (usedCands.has(cand)) continue;
+        if (!usageSourceCompatible(row, cand)) continue;
+        picked = ci;
+        break;
+      }
+      if (picked < 0) continue;
+      const cand = sortedCands[picked];
+      usedCands.add(cand);
+      assign(row, cand);
+    }
+  }
+
+  // 7) 极老/无算力流水但留有内容的历史记录：不丢失，作为独立历史行补入（同名同内容去重）。
+  const standaloneSeen = new Map();
+  for (const cand of candidates) {
+    if (cand.used) continue;
+    const contentKey = usageTextKey(cand.userId, cand.sourceType, cand.content);
+    if (contentKey && matchedKeys.has(contentKey)) continue;
+    const candTs = cand.ts || cand.sessionUpdated || 0;
+    let nearCompute = false;
+    if (candTs > 0) {
+      for (const row of rows) {
+        if (row.userId !== cand.userId || row.sourceType !== cand.sourceType) continue;
+        if (!usageSourceCompatible(row, cand)) continue;
+        if (row.ts > 0 && Math.abs(row.ts - candTs) <= 10 * 60 * 1000) { nearCompute = true; break; }
+      }
+    }
+    if (nearCompute) continue;
+    const dedupeBase = contentKey || (cand.userId + '|' + cand.sourceType + '|' + cand.sourceId);
+    const bucket = Math.floor(candTs / (10 * 60 * 1000));
+    const prevBuckets = standaloneSeen.get(dedupeBase) || [];
+    if (prevBuckets.some((b) => Math.abs(b - bucket) <= 1)) continue;
+    prevBuckets.push(bucket);
+    standaloneSeen.set(dedupeBase, prevBuckets);
+    rows.push({
+      id: 'legacy_' + (contentKey ? contentKey.slice(0, 20) : String(rows.length)),
+      computeId: '',
+      userId: cand.userId,
+      sourceType: cand.sourceType,
+      sourceId: cand.sourceId,
+      sourceName: sourceLabel(cand.sourceType, cand.sourceId, cand.sourceName),
+      ts: candTs,
+      createdAt: toIso(candTs, ''),
+      day: dayOf(candTs),
+      cost: cand.cost != null ? cand.cost : 0,
+      tokens: cand.tokens != null ? cand.tokens : null,
+      content: cand.content,
+      prompt: cand.prompt || '',
+      title: cand.title || '',
+      detailRef: cand.detailRef,
+      legacy: true,
+      matched: true,
+    });
+  }
+
+  return rows.sort((a, b) => (b.ts - a.ts) || String(b.createdAt).localeCompare(String(a.createdAt)));
 }
 
 
@@ -4442,6 +4892,19 @@ const server = http.createServer(async (req, res) => {
         }
         const charged = await recordServerCharge(session.userId, workflowCost, `运行工作流：${runtime.name || runtime.id}`, { workflowId: runtime.id });
         if (!charged.ok) { res.statusCode = 402; emitSSEError(res, '算力不足，请先充值。'); return; }
+        await saveCompletionRecord({
+          computeId: charged.computeRecord && charged.computeRecord.id ? charged.computeRecord.id : '',
+          userId: session.userId,
+          sourceType: 'workflow',
+          sourceId: runtime.id,
+          sourceName: runtime.name || runtime.id,
+          title: runtime.name || '',
+          prompt: (() => { try { return JSON.stringify(parameters || {}, null, 2); } catch { return ''; } })(),
+          content: text2,
+          cost: charged.chargedPoints,
+          tokens: null,
+          createdAt: (charged.computeRecord && charged.computeRecord.createdAt) || new Date().toISOString(),
+        });
         emitSSE(res, {
           kind, text: text2, data: structured,
           execute_id: data.execute_id || data.executeId || null,
@@ -5998,9 +6461,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
     }
-    // ============ 后台：AI 使用记录（按天归集智能体 + 工作流历史）============
-    // 资产库只保存用户主动入库/网页端任务记录，会遗漏小程序、早期版本等只留在 hist_ 的使用历史。
-    // 这里直接读取全部 hist_ 使用历史，关联注册用户（昵称 + 手机号）并补齐算力消耗，供后台按天展示。
+    // ============ 后台：AI 使用记录（每条算力流水 = 一次任务完成 = 一条记录）============
+    // 以 compute_ 的智能体/工作流扣费流水为主账本（与算力中心同源），确保：
+    //   ① 多轮对话 N 次回答 = N 条记录，不再被一条会话历史合并成 1 条；
+    //   ② 每次记录直接带该次算力消耗与 token，不依赖客户端历史里的 cost/tokens（旧记录常缺失/为 0）；
+    //   ③ 内容从 completion_（新）、assets_ 任务、hist_ 逐条回答、native_chat_ 完整会话归集补齐。
     if (p === '/api/admin/usage-records' && req.method === 'GET') {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'no-store');
@@ -6011,78 +6476,56 @@ const server = http.createServer(async (req, res) => {
           res.end(JSON.stringify({ ok: false, msg: 'admin authentication required' }));
           return;
         }
-        const keys = await KV.kvList('hist_', 0);
-        const rawEntries = [];
-        for (let offset = 0; offset < keys.length; offset += 100) {
-          const batch = await Promise.all(keys.slice(offset, offset + 100).map((key) => KV.kvGet(key).catch(() => null)));
-          for (const rec of batch) {
-            if (rec && typeof rec === 'object') rawEntries.push(rec);
-          }
-        }
-        const [agentsRaw, workflowsRaw, computeByUser] = await Promise.all([
+        const [computeEntries, completionEntries, assetEntries, historyEntries, nativeEntries, agentsRaw, workflowsRaw] = await Promise.all([
+          kvFetchPrefixEntries('compute_'),
+          kvFetchPrefixEntries('completion_'),
+          kvFetchPrefixEntries('assets_'),
+          kvFetchPrefixEntries('hist_'),
+          kvFetchPrefixEntries('native_chat_'),
           KV.kvGet('agents').catch(() => null),
           KV.kvGet('workflows').catch(() => null),
-          loadAdminComputeUsageByUser().catch(() => new Map()),
         ]);
         const agentNames = adminConfigNameMap(agentsRaw);
         const workflowNames = adminConfigNameMap(workflowsRaw);
-        const userProfiles = await loadAdminUserProfiles(rawEntries.map((rec) => rec.userId));
-        const items = rawEntries.map((history) => {
-          const isWorkflow = !!(history.workflowId || history.workflowName || String(history.type || '').toLowerCase() === 'workflow');
-          const sourceType = isWorkflow ? 'workflow' : 'agent';
-          const sourceId = String((isWorkflow ? history.workflowId : history.agentId) || '').trim();
-          const sourceName = String((isWorkflow ? history.workflowName : history.agentName) || '').trim()
-            || (isWorkflow ? workflowNames.get(sourceId) : agentNames.get(sourceId))
-            || sourceId
-            || (isWorkflow ? '未命名工作流' : '未命名智能体');
-          const uid = String(history.userId || '');
-          const profile = userProfiles.get(uid) || { nickname: '', phone: '', email: '' };
-          const rawTime = history.createdAt || history.updatedAt || history.time || history.timestamp || '';
-          const ts = typeof rawTime === 'number' ? rawTime : (Date.parse(rawTime) || Number(history.createdAt) || 0);
-          const createdAt = ts > 0 ? new Date(ts).toISOString() : String(rawTime || '');
-          const day = ts > 0 ? new Date(ts + 8 * 60 * 60 * 1000).toISOString().slice(0, 10) : '未知日期';
-          const rawCost = Number(history.cost);
-          const hasCost = history.cost !== undefined && history.cost !== null && history.cost !== ''
-            && Number.isFinite(rawCost);
-          const rawTokens = Number(history.tokens);
-          const hasTokens = history.tokens !== undefined && history.tokens !== null && history.tokens !== ''
-            && Number.isFinite(rawTokens);
-          let cost = hasCost ? rawCost : 0;
-          let tokens = hasTokens ? rawTokens : null;
-          if (!hasCost || !hasTokens) {
-            const matched = matchHistoryCompute(history, sourceType, sourceId, sourceName, computeByUser);
-            if (matched) {
-              if (!hasCost) cost = matched.amount;
-              if (!hasTokens && matched.tokens !== null) tokens = matched.tokens;
-            }
-          }
-          const roundCount = Number(history.roundCount)
-            || (Array.isArray(history.messages) ? history.messages.filter((m) => m && m.role === 'user').length : 0)
-            || 1;
+        const rows = buildAdminUsageRows({
+          computeEntries,
+          completionEntries,
+          assetEntries,
+          historyEntries,
+          nativeEntries,
+          agentNames,
+          workflowNames,
+        });
+        const userProfiles = await loadAdminUserProfiles(rows.map((row) => row.userId));
+        const items = rows.map((row) => {
+          const profile = userProfiles.get(row.userId) || { nickname: '', phone: '', email: '' };
+          const title = row.title || row.prompt || row.sourceName;
           return {
-            id: history.id,
-            userId: uid,
+            id: row.id,
+            computeId: row.computeId || '',
+            userId: row.userId,
             userName: profile.nickname,
             userPhone: profile.phone,
-            sourceType,
-            sourceId,
-            sourceName,
-            title: clipAdminText(history.title || previewHistoryPrompt(history) || sourceName, 80),
-            promptPreview: previewHistoryPrompt(history),
-            contentPreview: previewHistoryContent(history),
-            cost,
-            tokens,
-            roundCount,
-            createdAt,
-            day,
-            sortTs: ts,
+            sourceType: row.sourceType,
+            sourceId: row.sourceId,
+            sourceName: row.sourceName,
+            title: clipAdminText(title, 80),
+            promptPreview: clipAdminText(row.prompt, 160),
+            contentPreview: clipAdminText(row.content, 200),
+            cost: Number(row.cost) || 0,
+            tokens: row.tokens != null && Number.isFinite(Number(row.tokens)) ? Number(row.tokens) : null,
+            roundCount: 1,
+            createdAt: row.createdAt,
+            day: row.day,
+            detailRef: row.detailRef || null,
+            legacy: !!row.legacy,
           };
-        }).sort((a, b) => (b.sortTs - a.sortTs) || String(b.createdAt).localeCompare(String(a.createdAt)));
+        });
         const totalCost = items.reduce((sum, item) => sum + (Number(item.cost) || 0), 0);
         const totalTokens = items.reduce((sum, item) => sum + (Number(item.tokens) || 0), 0);
         res.end(JSON.stringify({
           ok: true,
-          items: items.map(({ sortTs, ...item }) => item),
+          items,
           total: items.length,
           totalCost,
           totalTokens,
@@ -6092,6 +6535,105 @@ const server = http.createServer(async (req, res) => {
         console.error('[admin-usage-records] CRASH err=' + (e && (e.stack || e.message || e)));
         res.statusCode = 500;
         res.end(JSON.stringify({ ok: false, msg: '使用记录加载失败' }));
+        return;
+      }
+    }
+    if (p === '/api/admin/usage-records/detail' && req.method === 'GET') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const s = getSession(req);
+        if (!isAdminSession(s)) {
+          res.statusCode = 401;
+          res.end(JSON.stringify({ ok: false, msg: 'admin authentication required' }));
+          return;
+        }
+        const kind = String(u.searchParams.get('kind') || '');
+        if (kind === 'completion') {
+          const userId = String(u.searchParams.get('userId') || '');
+          const computeId = String(u.searchParams.get('computeId') || '');
+          if (!userId || !computeId) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ ok: false, msg: '缺少 userId 或 computeId' }));
+            return;
+          }
+          const rec = await KV.kvGet(completionRecordKey(userId, computeId));
+          res.end(JSON.stringify({
+            ok: true,
+            content: rec && rec.content ? String(rec.content) : '',
+            prompt: rec && rec.prompt ? String(rec.prompt) : '',
+            title: rec && rec.title ? String(rec.title) : '',
+          }));
+          return;
+        }
+        if (kind === 'history') {
+          const id = String(u.searchParams.get('id') || '');
+          const rawIndex = u.searchParams.get('index');
+          const record = id ? await KV.kvGet('hist_' + sanitizeIdSafe(id)) : null;
+          if (!record) { res.end(JSON.stringify({ ok: true, content: '', prompt: '' })); return; }
+          let content = '';
+          let prompt = '';
+          const msgs = Array.isArray(record.messages) ? record.messages : [];
+          if (rawIndex !== null && rawIndex !== '') {
+            const idx = Number(rawIndex);
+            const msg = Number.isInteger(idx) ? msgs[idx] : null;
+            content = msg ? historyMessageText(msg) : '';
+            if (content) {
+              for (let i = idx - 1; i >= 0; i -= 1) {
+                if (msgs[i] && msgs[i].role === 'user' && historyMessageText(msgs[i]).trim()) {
+                  prompt = historyMessageText(msgs[i]);
+                  break;
+                }
+              }
+            }
+          }
+          if (!content) content = historyResultText(record);
+          if (!prompt) prompt = historyPromptText(record);
+          res.end(JSON.stringify({ ok: true, content, prompt }));
+          return;
+        }
+        if (kind === 'native') {
+          const key = String(u.searchParams.get('key') || '');
+          const idx = Number(u.searchParams.get('index'));
+          if (!/^native_chat_[A-Za-z0-9_]+$/.test(key)) {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ ok: false, msg: '会话键非法' }));
+            return;
+          }
+          const conv = await KV.kvGet(key);
+          const msgs = conv && Array.isArray(conv.messages) ? conv.messages : [];
+          const msg = Number.isInteger(idx) ? msgs[idx] : null;
+          const content = msg ? historyMessageText(msg) : '';
+          let prompt = '';
+          const start = Number.isInteger(idx) ? idx - 1 : msgs.length - 1;
+          for (let i = start; i >= 0; i -= 1) {
+            if (msgs[i] && msgs[i].role === 'user' && historyMessageText(msgs[i]).trim()) {
+              prompt = historyMessageText(msgs[i]);
+              break;
+            }
+          }
+          res.end(JSON.stringify({ ok: true, content, prompt }));
+          return;
+        }
+        if (kind === 'asset') {
+          const userId = String(u.searchParams.get('userId') || '');
+          const assetId = String(u.searchParams.get('assetId') || '');
+          const list = userId ? await KV.kvGet(assetsKeyOf(userId)) : null;
+          const item = Array.isArray(list) ? list.find((asset) => asset && String(asset.id) === assetId) : null;
+          res.end(JSON.stringify({
+            ok: true,
+            content: item ? assetContentText(item) : '',
+            prompt: item ? assetPromptText(item) : '',
+          }));
+          return;
+        }
+        res.statusCode = 400;
+        res.end(JSON.stringify({ ok: false, msg: '不支持的详情类型' }));
+        return;
+      } catch (e) {
+        console.error('[admin-usage-detail] CRASH err=' + (e && (e.stack || e.message || e)));
+        res.statusCode = 500;
+        res.end(JSON.stringify({ ok: false, msg: '使用记录详情加载失败' }));
         return;
       }
     }

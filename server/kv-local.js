@@ -676,6 +676,12 @@ export async function kvPurgeAccount({ userId, email = '', phone = '' }) {
       if (del.run(key).changes) fixed.push(key);
     }
 
+    // 3.1) 每次 AI 完成生成的内容记录（completion_<uid>_<computeId>）：随账号一并清理。
+    const completionKeys = db.prepare('SELECT key FROM kv WHERE key GLOB ?').all('completion_' + safe + '_*');
+    for (const row of completionKeys) {
+      if (del.run(row.key).changes) records.push(row.key);
+    }
+
     return {
       ok: true,
       total: fixed.length + identities.length + records.length,
