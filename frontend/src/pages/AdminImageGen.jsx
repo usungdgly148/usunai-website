@@ -4,6 +4,7 @@ import { useStore } from '../store.jsx';
 import { adminFetch } from '../authFetch.js';
 import { fetchRelayModels } from '../cozeApi.js';
 import { AdminPageHeader, Card, PrimaryButton } from '../adminUI.jsx';
+import AdminImageGenHistory from './AdminImageGenHistory.jsx';
 import RefImagePicker, { toApiImages } from '../RefImagePicker.jsx';
 
 // 后台配的是「默认比例」——全站一个值、与具体模型无关，所以这里用**并集**（10 个）。
@@ -20,6 +21,7 @@ const priceCls = 'w-20 px-2 py-1.5 border border-slate-300 rounded-lg text-sm te
 
 export default function AdminImageGen() {
   const { authProviders, refreshAllConfig } = useStore();
+  const [tab, setTab] = useState('config');
   // 2026-10-21：本页只用 authProviders（属配置类），原来调 refreshAllAdminLists 是拉 5.9MB 记录列表，纯浪费。
   useEffect(() => { refreshAllConfig(); }, [refreshAllConfig]);
 
@@ -268,6 +270,20 @@ export default function AdminImageGen() {
         subtitle="图片处理授权与模型由后台动态指定，支持文生图、参考图（图生图）与 1K/2K/4K 清晰度。此页测试不扣用户算力。"
       />
 
+      <div className="mb-6 inline-flex rounded-xl bg-slate-100 p-1">
+        {[{ key: 'config', label: '模型配置' }, { key: 'history', label: '生成历史' }].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setTab(item.key)}
+            className={`px-4 py-1.5 rounded-lg text-sm font-medium transition ${tab === item.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'history' ? <AdminImageGenHistory /> : (<>
       {/* 首次进入要逐条探测各授权（并行、单条上限 10s），先给一句进度提示，避免看着像没生效 */}
       {!providerState && (
         <div className="mb-6 rounded-xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
@@ -563,6 +579,7 @@ export default function AdminImageGen() {
           )}
         </Card>
       </div>
+      </>)}
     </div>
   );
 }

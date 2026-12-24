@@ -290,7 +290,7 @@ export default function ImageGenPage() {
         <Text className='gen-title'>AI全能设计</Text>
         <View className='gen-sub-row'>
           <Text className='gen-caption'>描述画面，直接出图</Text>
-          <Text className='gen-works-link' onClick={() => Taro.navigateTo({ url: '/pages/image-gen/history' })}>我的作品 ›</Text>
+          <Text className='gen-works-link' onClick={() => Taro.navigateTo({ url: '/pages/image-gen/history' })}>我的图片资产 ›</Text>
         </View>
       </View>
       <View className='gen-points' onClick={() => Taro.navigateTo({ url: '/pages/compute/index' })}>

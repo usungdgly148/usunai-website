@@ -237,6 +237,37 @@ export async function generateImage(payload: {
   });
 }
 
+/** 我的生成记录条目（`GET /api/image-gen/records`，仅当前账号，保留 90 天）。 */
+export interface ImageGenRecordItem {
+  id: string;
+  status: 'success' | 'failed' | 'blocked';
+  createdAt: string;
+  model: string;
+  resolution: string;
+  aspectRatio: string;
+  prompt: string;
+  refImageCount: number;
+  refThumbs: string[];
+  thumbUrl: string;
+  outputUrl: string;
+  points: number;
+  chargedPoints: number;
+  refunded: boolean;
+  refundedPoints: number;
+  errorCode: string;
+  errorMessage: string;
+  durationMs: number | null;
+}
+
+/** 我的生成记录：每次 AI全能设计 生成（成功 / 失败 / 已拦截）都会有一条，按时间倒序分页。 */
+export async function getImageGenRecords(page: number, pageSize = 10, keyword = '') {
+  const query = [`page=${page}`, `pageSize=${pageSize}`];
+  if (keyword) query.push(`keyword=${encodeURIComponent(keyword)}`);
+  return apiRequestFlat<{ ok: boolean; items: ImageGenRecordItem[]; total: number; page: number; pageSize: number }>(
+    `/api/image-gen/records?${query.join('&')}`,
+  );
+}
+
 /**
  * 强制静默刷新登录态：丢弃本地 token，重新 wx.login 换取服务端新会话。
  * 会顺带刷新身份记录里的 session_key（虚拟支付用户态签名的密钥，微信每次登录都会换新的）。

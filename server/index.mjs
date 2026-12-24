@@ -29,6 +29,14 @@ import {
 import { errorEnvelope, handleMiniappApi, reconcilePendingVirtualOrders, requestIdFor, successEnvelope } from './miniapp-api.mjs';
 import { handleInspiration } from './inspiration.mjs';
 import {
+  detectImageGenClient,
+  ensureImageGenTrackingSince,
+  handleImageGenRecords,
+  newImageGenRecordId,
+  queueImageGenRecord,
+  startImageGenRetentionJob,
+} from './imagegen-records.mjs';
+import {
   SHARE_CONFIG_KV_KEY,
   shareSettingsConfigured,
   validateShareSettingsInput,
@@ -2156,6 +2164,51 @@ async function loadAdminUserProfiles(userIds) {
   return map;
 }
 
+// AI全能设计生成记录写入（异步，不阻塞用户出图）。记录字段与口径见 server/imagegen-records.mjs。
+function igEmit(opts = {}) {
+  const {
+    session = null, source = 'web', requestId = '', startedMs = Date.now(), prompt = '', refCount = 0,
+    status = 'success', meta = {}, result = null, computeId = '', refundComputeId = '',
+    points = 0, chargedPoints = 0, refunded = false, refundedPoints = 0, error = null, anomaly = '',
+  } = opts;
+  const err = error && typeof error === 'object' ? error : {};
+  const outUrl = result && result.url ? String(result.url) : '';
+  const ts = Number(startedMs) || Date.now();
+  const record = {
+    v: 1,
+    id: newImageGenRecordId(ts),
+    requestId: String(requestId || '').slice(0, 80),
+    userId: String(session && session.userId ? session.userId : 'admin'),
+    userName: '',
+    userPhone: '',
+    source: source || 'web',
+    status,
+    model: String((result && result.model) || meta.model || ''),
+    resolution: String((result && result.resolution) || meta.resolution || ''),
+    aspectRatio: String((result && result.aspectRatio) || meta.aspectRatio || ''),
+    prompt: String(prompt || '').trim().slice(0, 2000),
+    refImageCount: Number(result && result.refImageCount != null ? result.refImageCount : refCount) || 0,
+    refThumbs: [],
+    thumbUrl: '',
+    outputUrl: outUrl,
+    outputKey: '',
+    points: Number(points) || 0,
+    chargedPoints: Number(chargedPoints) || 0,
+    refunded: !!refunded,
+    refundedPoints: Number(refundedPoints) || 0,
+    errorCode: String(err.code || err.errorCode || ''),
+    errorMessage: String(err.message || err.errorMessage || '').slice(0, 300),
+    anomaly: anomaly || '',
+    computeId: computeId || '',
+    refundComputeId: refundComputeId || '',
+    durationMs: Math.max(0, Date.now() - ts),
+    createdAt: new Date(ts).toISOString(),
+    createdAtMs: ts,
+    finishedAt: new Date().toISOString(),
+  };
+  queueImageGenRecord({ KV, DATA_DIR, record, resultUrl: outUrl, refImages: opts.refImages || null });
+}
+
 function clipAdminText(value, maxLength) {
   const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
   return text.length > maxLength ? text.slice(0, maxLength) : text;
@@ -3599,6 +3652,8 @@ const server = http.createServer(async (req, res) => {
     // 灵感广场（AI全能设计 作品墙）：列表公开可读，发布/点赞/删除需登录。
     // 模块自带路径判断，非 /api/inspiration/* 直接返回 false 继续往下走。
     if (await handleInspiration(req, res, u, { KV, readBody, requireUser, getSession, isAdminSession })) return;
+    // AI全能设计 · 生成记录（后台生成历史 + 用户端我的生成记录）
+    if (await handleImageGenRecords(req, res, u, { KV, getSession, isAdminSession, loadAdminUserProfiles })) return;
     // 网页端算力充值（微信扫码支付）。模块自带路径判断，非 /api/recharge/* 直接返回 false 继续往下走。
     // ⚠️ 必须排在下面的通用鉴权分支之前：/api/recharge/notify 是微信服务器直连，没有会话。
     if (await handleWebRecharge(req, res, u, { KV, readBody, getSession, isAdminSession, sanitizeId: sanitizeIdSafe })) return;
@@ -3938,6 +3993,7 @@ const server = http.createServer(async (req, res) => {
       // 带参考图时请求体远超全局 1MB 上限，这条路由单独放宽（内部按张/按字节硬校验）。
       const body = await readBody(req, IMAGE_REF_BODY_LIMIT);
       res.setHeader('Content-Type', 'application/json');
+      const aT0 = Date.now(); let aStage = 'blocked';
       try {
         const settings = await loadImageGenSettings();
         // 默认走「当前有效授权」：管理员没显式改凭证时，后台测试与用户页用的是同一条。
@@ -3958,7 +4014,7 @@ const server = http.createServer(async (req, res) => {
         }
         const fallbackRatio = adminRatioTable.includes(settings.aspectRatio) ? settings.aspectRatio : (adminRatioTable[0] || '1:1');
         const provider = await getImageProvider(providerId);
-        const result = await generateAndStoreImage({
+        aStage = 'failed'; const result = await generateAndStoreImage({
           provider,
           prompt: body.prompt,
           aspectRatio: adminAsked || fallbackRatio,
@@ -3967,29 +4023,37 @@ const server = http.createServer(async (req, res) => {
           images: body.images,
         });
         res.end(JSON.stringify({ ok: true, ...result }));
+        igEmit({ source: 'admin_test', startedMs: aT0, prompt: body.prompt, result });
       } catch (error) {
         res.statusCode = error.status || 400;
         res.end(JSON.stringify({ ok: false, error: String(error.message || error), code: error.code || 'IMAGE_FAILED' }));
+        igEmit({ source: 'admin_test', startedMs: aT0, prompt: body.prompt, status: aStage, error, meta: { model: body.model, resolution: body.resolution, aspectRatio: body.aspectRatio } });
       }
       return;
     }
 
-    // 用户侧生图：登录 + 算力。**先预扣、再生成、失败原额退回**。
-    // 为什么必须预扣：上游按张收费，若等生成完再扣，余额 0 的用户也能白拿图。
-    // 与对话通道的差别：对话可以 allowPartial（扣到 0 继续给结果），生图**必须**拒绝（allowPartial:false）。
+    // 用户侧生图：登录 + 算力。先预扣、再生成、失败原额退回（allowPartial:false）。
     if (p === '/api/image-gen' && req.method === 'POST') {
       const session = requireUser(req, res, '未登录，无法生成图片');
       if (!session) return;
-      // 账号停用门禁：必须在解析参考图 / 扣费之前拦，且不能扣任何算力。
-      if (await rejectIfUserDisabled(req, res, session)) return;
-      // 与后台页同理：带参考图的请求体必然超过全局 1MB 上限。
+      // 账号停用门禁：在解析参考图 / 扣费之前拦，且不扣任何算力。
+      if (await rejectIfUserDisabled(req, res, session)) {
+        igEmit({ session, source: detectImageGenClient(req), startedMs: Date.now(), status: 'blocked', error: { code: USER_DISABLED_CODE, message: USER_DISABLED_MESSAGE } });
+        return;
+      }
       const body = await readBody(req, IMAGE_REF_BODY_LIMIT);
       const requestId = (String(body.requestId || '').trim() || `img_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`).slice(0, 80);
       res.setHeader('Content-Type', 'application/json');
       let charged = null;
+      const uT0 = Date.now();
+      const uPrompt = String(body.prompt || '').trim().slice(0, 2000);
+      const uRefCount = Array.isArray(body.images) ? body.images.length : 0;
+      const uClient = detectImageGenClient(req);
+      const uMeta = { model: String(body.model || '').trim(), resolution: String(body.resolution || '').trim(), aspectRatio: String(body.aspectRatio || '').trim(), points: 0 };
+      let uComputeId = '';
       try {
         const settings = await loadImageGenSettings();
-        // 统一解析器：配置里的授权失效时自动切到当前可用的那条，不再把整个板块拖成 503。
+        // 统一解析器：配置里的授权失效时自动切到当前可用的那条。
         const effective = await resolveImageProvider(settings);
         if (!effective.effectiveProviderId) {
           throw Object.assign(new Error('平台还没有配置可用的图片处理授权，请联系管理员'), { code: 'IMAGE_NOT_CONFIGURED', status: 503 });
@@ -3998,15 +4062,13 @@ const server = http.createServer(async (req, res) => {
         const prompt = String(body.prompt || '').trim();
         if (!prompt) throw Object.assign(new Error('请填写画面描述'), { code: 'IMAGE_PROMPT_REQUIRED', status: 400 });
         if (prompt.length > 2000) throw Object.assign(new Error('画面描述过长（上限 2000 字）'), { code: 'IMAGE_PROMPT_TOO_LONG', status: 400 });
-        // 参考图**先校验再预扣**：参数不合法（超张数/超体积/格式不对）就别去动用户算力。
+        // 参考图先校验再预扣：参数不合法不动用户算力。
         const refImages = prepareReferenceImages(body.images);
-        // 计费唯一入口：模型是否上架、该模型是否支持这档分辨率、扣多少点 —— 全部由后台配置决定，
-        // 路由里**不出现任何写死的点数**。客户端传了未上架模型/未配置档位 → 直接 400，连上游都不调。
+        // 计费唯一入口：模型/分辨率/点数全部由后台配置决定，不写死价格。
         const selection = resolveImageSelection(settings, body.model, body.resolution);
         if (!selection.ok) {
           throw Object.assign(new Error(selection.message || '当前模型或分辨率不可用'), { code: selection.code, status: 400 });
         }
-        // 模型在当前有效授权下被下架 / 换授权后不在新分组里 → 直接拒绝，不去上游白跑一次。
         if (effective.models && !effective.models.includes(selection.model)) {
           throw Object.assign(
             new Error(`模型 ${selection.model} 在当前授权下不可用，请换一个模型`),
@@ -4015,9 +4077,8 @@ const server = http.createServer(async (req, res) => {
         }
         const model = selection.model;
         const resolution = selection.resolution;
-        // 参考图能力按模型区分，必须在**扣费前**校验（否则就是「收了钱却忽略了用户上传的图」）。
-        // 当前两套通道都支持参考图（gemini 走 inlineData，gpt-image-* 走 /v1/images/edits），
-        // 这个判断保留为**硬边界**：将来接入不吃参考图的模型时它会自动拦住，前端也据此隐藏上传区。
+        uMeta.model = model; uMeta.resolution = resolution; uMeta.points = selection.points;
+        // 模型不支持参考图必须在扣费前拦住。
         if (refImages.length && !imageModelSupportsRefs(model)) {
           throw Object.assign(
             new Error('该模型不支持参考图（图生图），请去掉参考图或换用其它模型'),
@@ -4025,35 +4086,32 @@ const server = http.createServer(async (req, res) => {
           );
         }
         const askedRatio = String(body.aspectRatio || '').trim();
-        // 按**当前模型**的能力表校验（gemini 系 10 个 / gpt-image 系 5 个），不能用全局并集：
-        // gpt-image 收到 21:9 会被 openAIImageSize() 静默换成 1024×1024 ——
-        // 那就是「扣了点、提示成功、给了方图」，比不给这个选项更糟。
+        // 按当前模型的能力表校验，不支持的组合回落到默认比例并留日志。
         const ratioTable = aspectRatiosForModel(model);
         const fallbackRatio = ratioTable.includes(settings.aspectRatio) ? settings.aspectRatio : (ratioTable[0] || '1:1');
         const aspectRatio = ratioTable.includes(askedRatio) ? askedRatio : fallbackRatio;
         if (askedRatio && !ratioTable.includes(askedRatio)) {
-          // 不再完全静默：留一条日志，排查「选了比例却出方图」时有据可查
           console.warn(`[image-gen] 比例 ${askedRatio} 不被模型 ${model} 支持，已回落到 ${aspectRatio}`);
         }
+        uMeta.aspectRatio = aspectRatio;
         const price = selection.points;
         const startedAt = new Date().toISOString();
-        const computeId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        uComputeId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         const metricId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         const charge = await KV.kvRecordNativeUsage({
           userId: session.userId,
           amount: price,
           requestId,
           allowPartial: false,
-          computeRecord: { id: computeId, type: 'consume', amount: price, reason: 'AI 全能设计', meta: { model, resolution, aspectRatio, promptLength: prompt.length, refImageCount: refImages.length }, createdAt: startedAt, source: 'server-image' },
+          computeRecord: { id: uComputeId, type: 'consume', amount: price, reason: 'AI 全能设计', meta: { model, resolution, aspectRatio, promptLength: prompt.length, refImageCount: refImages.length, requestId }, createdAt: startedAt, source: 'server-image' },
           metricRecord: { id: metricId, requestId, providerId: settings.providerId, model, resolution, aspectRatio, ok: true, createdAt: startedAt },
         });
         if (!charge.ok) {
+          const errMsg = charge.reason === 'insufficient' ? '算力不足，请先充值' : '计费失败，请稍后重试';
+          const errCode = charge.reason === 'insufficient' ? 'POINTS_INSUFFICIENT' : 'IMAGE_CHARGE_FAILED';
+          igEmit({ session, source: uClient, requestId, startedMs: uT0, prompt: uPrompt, refCount: uRefCount, status: 'blocked', meta: uMeta, error: { code: errCode, message: errMsg } });
           res.statusCode = charge.reason === 'insufficient' ? 402 : 500;
-          res.end(JSON.stringify({
-            ok: false,
-            error: charge.reason === 'insufficient' ? '算力不足，请先充值' : '计费失败，请稍后重试',
-            code: charge.reason === 'insufficient' ? 'POINTS_INSUFFICIENT' : 'IMAGE_CHARGE_FAILED',
-          }));
+          res.end(JSON.stringify({ ok: false, error: errMsg, code: errCode }));
           return;
         }
         charged = charge;
@@ -4065,17 +4123,20 @@ const server = http.createServer(async (req, res) => {
           billablePoints: price,
           points: charge.points,
         }));
+        igEmit({ session, source: uClient, requestId, startedMs: uT0, prompt, refCount: refImages.length, meta: uMeta, result, computeId: uComputeId, points: price, chargedPoints: charge.chargedPoints, refImages });
       } catch (error) {
-        // 预扣成功但生成失败 → 原额退回。绝不能让用户「没拿到图还掉了算力」。
+        // 预扣成功但生成失败 → 原额退回（审计口径：消费与退款各记一条，净额正确）。
         let refunded = false;
+        let refundComputeId = '';
         if (charged && charged.ok && charged.chargedPoints > 0) {
           try {
+            refundComputeId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
             const refund = await KV.kvRefundNativeUsage({
               userId: session.userId,
               amount: charged.chargedPoints,
               requestId,
               computeRecord: {
-                id: `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+                id: refundComputeId,
                 type: 'refund',
                 amount: charged.chargedPoints,
                 reason: 'AI 全能设计失败退款',
@@ -4087,6 +4148,15 @@ const server = http.createServer(async (req, res) => {
             refunded = !!refund.ok;
           } catch { refunded = false; }
         }
+        const wasCharged = !!(charged && charged.ok);
+        igEmit({
+          session, source: uClient, requestId, startedMs: uT0, prompt: uPrompt, refCount: uRefCount,
+          status: wasCharged ? 'failed' : 'blocked', meta: uMeta, computeId: wasCharged ? uComputeId : '',
+          refundComputeId: refunded ? refundComputeId : '', points: wasCharged ? uMeta.points : 0,
+          chargedPoints: wasCharged ? charged.chargedPoints : 0, refunded,
+          refundedPoints: refunded ? charged.chargedPoints : 0, error,
+          anomaly: wasCharged && !refunded ? 'refund_failed' : '',
+        });
         res.statusCode = error.status || 502;
         res.end(JSON.stringify({
           ok: false,
@@ -7254,4 +7324,9 @@ server.listen(PORT, '127.0.0.1', () => {
   const imageProbeWarmTimer = setInterval(warmImageProbes, IMAGE_PROBE_WARM_MS);
   if (typeof imageProbeWarmTimer.unref === 'function') imageProbeWarmTimer.unref();
   console.log(`[image-gen] 图片授权探针预热已启动，间隔 ${IMAGE_PROBE_WARM_MS / 1000}s`);
+
+  // AI全能设计生成记录：记录起始时间标记（用于区分「历史流水」与「记录落库失败异常」）+ 90 天保留清理。
+  ensureImageGenTrackingSince(KV).catch(() => {});
+  startImageGenRetentionJob({ KV, DATA_DIR });
+  console.log('[image-gen] 生成记录保留清理已启动（90 天，记录/缩略图/生成原图）');
 });

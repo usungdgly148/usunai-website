@@ -10,6 +10,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { copyText } from '../clipboard.js';
 import UserPagination from '../components/UserPagination.jsx';
+import GenRecordsPanel from '../components/GenRecordsPanel.jsx';
 import { paginate, USER_PAGE_SIZE } from '../pagination.js';
 
 const TABS = [
@@ -549,7 +550,17 @@ function MediaCard({ asset, onSelect, onDelete }) {
 
 export default function Assets() {
   const { user, assets, deleteAsset, updateAsset, loadUserAssets } = useStore();
-  const [tab, setTab] = useState('task');
+  const [tab, setTab] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('tab');
+      return TABS.some((item) => item.key === q) ? q : 'task';
+    } catch { return 'task'; }
+  });
+  const [imageView, setImageView] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('view') === 'records' ? 'records' : 'assets';
+    } catch { return 'assets'; }
+  });
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [page, setPage] = useState(1);
@@ -615,12 +626,37 @@ export default function Assets() {
           </div>
           <div className="relative flex-1 lg:max-w-sm lg:ml-auto">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-            <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="搜索资产..." className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition text-sm" />
+            <input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder={tab === 'image' && imageView === 'records' ? '搜索生成记录（提示词 / 模型）...' : '搜索资产...'} className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-slate-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 outline-none transition text-sm" />
           </div>
         </div>
 
         {/* 内容区：底部+右侧留白，避免右下角「联系我们」浮窗遮挡操作列按钮（删除/任务详情） */}
         <div className="p-4 md:p-5 pb-28 md:pr-12 lg:pr-20">
+          {tab === 'image' && (
+            <div className="mb-4 flex flex-wrap items-center gap-3">
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                {[
+                  { key: 'assets', label: '图片资产' },
+                  { key: 'records', label: '我的生成记录' },
+                ].map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => { setImageView(item.key); setPage(1); }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition ${imageView === item.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-slate-400">
+                {imageView === 'records'
+                  ? 'AI全能设计 每次生成（成功 / 失败 / 已拦截）都会记录，保留 90 天'
+                  : '已加入资产库的图片，可长期保存'}
+              </span>
+            </div>
+          )}
+
           {tab === 'task' && (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -683,7 +719,7 @@ export default function Assets() {
             </div>
           )}
 
-          {(tab === 'image' || tab === 'video' || tab === 'audio') && (
+          {(tab === 'image' || tab === 'video' || tab === 'audio') && !(tab === 'image' && imageView === 'records') && (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
               {pagedAssets.map((a) => (
                 <MediaCard key={a.id} asset={a} onSelect={() => setSelected(a)} onDelete={() => handleDelete(a.id)} />
@@ -691,6 +727,8 @@ export default function Assets() {
               {filtered.length === 0 && <div className="col-span-full text-center text-slate-400 py-16 text-sm">暂无「{currentTab?.label}」资产</div>}
             </div>
           )}
+
+          {tab === 'image' && imageView === 'records' && <GenRecordsPanel keyword={search} />}
 
           {tab === 'graphic' && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -739,13 +777,15 @@ export default function Assets() {
               {filtered.length === 0 && <div className="col-span-full text-center text-slate-400 py-16 text-sm">暂无「图文」资产</div>}
             </div>
           )}
-          <UserPagination
-            page={pagination.currentPage}
-            total={pagination.total}
-            totalPages={pagination.totalPages}
-            pageSize={USER_PAGE_SIZE}
-            onPageChange={setPage}
-          />
+          {!(tab === 'image' && imageView === 'records') && (
+            <UserPagination
+              page={pagination.currentPage}
+              total={pagination.total}
+              totalPages={pagination.totalPages}
+              pageSize={USER_PAGE_SIZE}
+              onPageChange={setPage}
+            />
+          )}
         </div>
       </div>
 

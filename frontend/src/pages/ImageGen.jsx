@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle, ArrowUp, Check, ChevronDown, Crop, Download, FolderPlus,
-  ImagePlus, KeyRound, Loader2, Monitor, RefreshCw, Sparkles, Wand2, X, ZoomIn,
+  Image as ImageIcon, ImagePlus, KeyRound, Loader2, Monitor, RefreshCw, Sparkles, Wand2, X, ZoomIn,
 } from 'lucide-react';
 import { useStore } from '../store.jsx';
 import { USER_DISABLED_CODE, USER_DISABLED_MESSAGE, isUserDisabled, isUserDisabledError, showUserDisabledAlert } from '../user-disabled.js';
@@ -440,6 +440,14 @@ export default function ImageGen() {
         <h1 className="font-title text-[26px] font-extrabold leading-tight tracking-tight text-slate-900 sm:text-[38px]">
           你的设计 <span className="text-brand-600">Agent</span>，开始创作
         </h1>
+        <div className="mt-3 flex items-center justify-center">
+          <Link
+            to="/assets?tab=image"
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-600 hover:text-brand-700"
+          >
+            <ImageIcon size={13} /> 我的图片资产
+          </Link>
+        </div>
       </div>
 
       {!user && (

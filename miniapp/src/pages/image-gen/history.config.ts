@@ -1,1 +1,1 @@
-export default { navigationBarTitleText: '我的作品', enablePullDownRefresh: true };
+export default { navigationBarTitleText: '我的图片资产', enablePullDownRefresh: true };

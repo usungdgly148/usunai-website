@@ -35,7 +35,7 @@ const likeEscape = (s) => s.replace(/[\\%_]/g, '\\$&');
 // 记录型 key（order_/compute_/hist_）的归属 userId 存在 value 里（key 只含记录 id）。
 // 用部分表达式索引按 userId 直接列举 key，替代全表 kvGet 反查；查询表达式必须与索引定义逐字一致，
 // 否则 SQLite 不会选用该索引。CAST(... AS TEXT) 兼容 userId 存成数字的旧记录。
-const RECORD_KEY_PREFIXES = new Set(['order_', 'compute_', 'hist_']);
+const RECORD_KEY_PREFIXES = new Set(['order_', 'compute_', 'hist_', 'imagegen_']);
 const RECORD_USER_EXPR =
   "CAST(json_extract(CASE WHEN json_valid(value) THEN value ELSE '{}' END, '$.userId') AS TEXT)";
 
@@ -50,6 +50,88 @@ function recordKeysByUserSync(prefix, uid, maxTotal = 0) {
     .map((r) => r.key);
 }
 
+// ===== AI全能设计生成记录（imagegen_*）全文索引 =====
+// 提示词是 2000 字中文长文本，普通 B-tree 索引无法做子串检索；这里用 FTS5 trigram 索引做全文检索。
+// trigram 对 ≥3 字的子串命中（中文 3 字以上即走索引）；1~2 字短词仍由 SQL LIKE 兜底（见 kvImageGenQuery）。
+// 索引由 kv 表的触发器自动维护（写入/替换/删除 imagegen_* 时同步），启动时若数量不一致则整表重建。
+let imageGenFtsReady = false;
+
+function imageGenValueExpr(column) {
+  return `CASE WHEN json_valid(${column}) THEN ${column} ELSE '{}' END`;
+}
+
+function syncImageGenFts(db) {
+  const rows = db.prepare("SELECT key, value FROM kv WHERE key GLOB 'imagegen_*'").all();
+  const ins = db.prepare(
+    'INSERT INTO imagegen_fts(recordKey, prompt, userName, userPhone, errorMessage, model, userId) VALUES (?,?,?,?,?,?,?)'
+  );
+  const tx = db.transaction(() => {
+    db.exec('DELETE FROM imagegen_fts');
+    for (const row of rows) {
+      let rec;
+      try { rec = JSON.parse(row.value); } catch { rec = {}; }
+      if (!rec || typeof rec !== 'object') rec = {};
+      ins.run(
+        row.key,
+        String(rec.prompt || ''),
+        String(rec.userName || ''),
+        String(rec.userPhone || ''),
+        String(rec.errorMessage || ''),
+        String(rec.model || ''),
+        String(rec.userId || '')
+      );
+    }
+  });
+  tx();
+}
+
+function initImageGenFts(db) {
+  try {
+    db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS imagegen_fts USING fts5(
+      recordKey UNINDEXED,
+      prompt,
+      userName,
+      userPhone,
+      errorMessage,
+      model,
+      userId,
+      tokenize='trigram'
+    )`);
+    const col = (name) => `COALESCE(json_extract(${imageGenValueExpr('NEW.value')}, '$.${name}'), '')`;
+    db.exec(`
+      DROP TRIGGER IF EXISTS trg_imagegen_fts_ai;
+      DROP TRIGGER IF EXISTS trg_imagegen_fts_au;
+      DROP TRIGGER IF EXISTS trg_imagegen_fts_ad;
+      CREATE TRIGGER trg_imagegen_fts_ai AFTER INSERT ON kv
+      WHEN NEW.key GLOB 'imagegen_*'
+      BEGIN
+        DELETE FROM imagegen_fts WHERE recordKey = NEW.key;
+        INSERT INTO imagegen_fts(recordKey, prompt, userName, userPhone, errorMessage, model, userId)
+        VALUES (NEW.key, ${col('prompt')}, ${col('userName')}, ${col('userPhone')}, ${col('errorMessage')}, ${col('model')}, ${col('userId')});
+      END;
+      CREATE TRIGGER trg_imagegen_fts_au AFTER UPDATE OF value ON kv
+      WHEN NEW.key GLOB 'imagegen_*'
+      BEGIN
+        DELETE FROM imagegen_fts WHERE recordKey = NEW.key;
+        INSERT INTO imagegen_fts(recordKey, prompt, userName, userPhone, errorMessage, model, userId)
+        VALUES (NEW.key, ${col('prompt')}, ${col('userName')}, ${col('userPhone')}, ${col('errorMessage')}, ${col('model')}, ${col('userId')});
+      END;
+      CREATE TRIGGER trg_imagegen_fts_ad AFTER DELETE ON kv
+      WHEN OLD.key GLOB 'imagegen_*'
+      BEGIN
+        DELETE FROM imagegen_fts WHERE recordKey = OLD.key;
+      END;
+    `);
+    const kvCount = db.prepare("SELECT COUNT(*) AS c FROM kv WHERE key GLOB 'imagegen_*'").get().c;
+    const ftsCount = db.prepare('SELECT COUNT(*) AS c FROM imagegen_fts').get().c;
+    if (kvCount !== ftsCount) syncImageGenFts(db);
+    imageGenFtsReady = true;
+  } catch (e) {
+    imageGenFtsReady = false;
+    console.warn('[kv-fts] imagegen_fts 初始化失败，将回退 LIKE 搜索:', e && e.message);
+  }
+}
+
 function initDB() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   const db = new Database(DB_PATH);
@@ -61,12 +143,14 @@ function initDB() {
   db.exec(
     'CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)'
   );
-  // 按记录 userId 的覆盖索引（部分索引，只覆盖 order_/compute_/hist_）：
+  // 按记录 userId 的覆盖索引（部分索引，覆盖 order_/compute_/hist_/imagegen_）：
   // 按用户列举记录时直接走索引，不再全表读 value 反查 userId。
+  // 2026-12-24：把 imagegen_ 纳入同一索引；旧索引的 WHERE 定义不同，必须先删再建（IF NOT EXISTS 不会更新旧定义）。
   try {
+    db.exec('DROP INDEX IF EXISTS idx_kv_record_user');
     db.exec(
       `CREATE INDEX IF NOT EXISTS idx_kv_record_user ON kv(${RECORD_USER_EXPR}, key)
-       WHERE key GLOB 'order_*' OR key GLOB 'compute_*' OR key GLOB 'hist_*'`
+       WHERE key GLOB 'order_*' OR key GLOB 'compute_*' OR key GLOB 'hist_*' OR key GLOB 'imagegen_*'`
     );
   } catch (e) {
     console.error('[kv-index] create idx_kv_record_user failed:', e.message);
@@ -99,6 +183,7 @@ function initDB() {
       `[kv-migrate] imported ${files.length} legacy json files into SQLite (${DB_PATH})`
     );
   }
+  initImageGenFts(db);
   return db;
 }
 
@@ -648,9 +733,9 @@ export async function kvPurgeAccount({ userId, email = '', phone = '' }) {
     const ph = String(phone || (regRec && regRec.phone) || (userRec && userRec.phone) || '')
       .replace(/[^0-9]/g, '');
 
-    // 1) 记录型数据：按记录内的 userId 归属（order_/compute_/hist_ 都带 userId 字段）
+    // 1) 记录型数据：按记录内的 userId 归属（order_/compute_/hist_/imagegen_ 都带 userId 字段）
     //    走 idx_kv_record_user 索引直接定位，不再全表扫描三个前缀的 value。
-    for (const prefix of ['order_', 'compute_', 'hist_']) {
+    for (const prefix of ['order_', 'compute_', 'hist_', 'imagegen_']) {
       for (const key of recordKeysByUserSync(prefix, uid)) {
         del.run(key);
         records.push(key);
@@ -905,11 +990,118 @@ export async function kvList(prefix, maxTotal = 8000) {
   return maxTotal ? keys.slice(0, maxTotal) : keys;
 }
 
-// 按 userId 列举记录型 key（仅 order_/compute_/hist_；其他前缀返回空）。
+// 按 userId 列举记录型 key（仅 order_/compute_/hist_/imagegen_；其他前缀返回空）。
 // 走 idx_kv_record_user 覆盖索引，复杂度与「该用户的记录数」相关，不随全站数据量线性变慢。
 export async function kvListRecordKeysByUser(prefix, userId, maxTotal = 8000) {
   const uid = String(userId == null ? '' : userId);
   return recordKeysByUserSync(prefix, uid, maxTotal);
+}
+
+// ===== AI全能设计生成记录查询（imagegen_*）=====
+const IMAGEGEN_VAL = "CASE WHEN json_valid(value) THEN value ELSE '{}' END";
+const IMAGEGEN_LIKE_FIELDS = ['prompt', 'userName', 'userPhone', 'errorMessage', 'errorCode', 'model', 'userId', 'id'];
+
+function imageGenKeyBound(ms) {
+  return 'imagegen_' + String(Math.max(0, Math.floor(Number(ms) || 0))).padStart(13, '0');
+}
+
+// 按时间范围/状态/模型/来源/用户/关键词查询 imagegen_ 记录 key（按时间倒序）。
+// 关键词优先走 FTS5 trigram 全文索引（≥3 字），同时叠加 LIKE 兜底（覆盖 1~2 字短词与特殊符号）。
+// 返回全部匹配 key（offset/limit 由调用方合并「历史算力补全行」后再截取，故此处不做分页）。
+export async function kvImageGenQuery({
+  fromMs = 0, toMs = 0, status = '', model = '', source = '',
+  userIds = null, keyword = '', offset = 0, limit = 0,
+} = {}) {
+  const where = ["key GLOB 'imagegen_*'"];
+  const params = [];
+  if (Number(fromMs) > 0) { where.push('key >= ?'); params.push(imageGenKeyBound(fromMs)); }
+  if (Number(toMs) > 0) { where.push('key < ?'); params.push(imageGenKeyBound(Number(toMs) + 1)); }
+  if (status) { where.push(`json_extract(${IMAGEGEN_VAL}, '$.status') = ?`); params.push(String(status)); }
+  if (model) { where.push(`json_extract(${IMAGEGEN_VAL}, '$.model') = ?`); params.push(String(model)); }
+  if (source) { where.push(`json_extract(${IMAGEGEN_VAL}, '$.source') = ?`); params.push(String(source)); }
+  if (Array.isArray(userIds)) {
+    const ids = [...new Set(userIds.map((v) => String(v || '')).filter(Boolean))].slice(0, 300);
+    if (!ids.length) return { keys: [], total: 0 };
+    where.push(`CAST(json_extract(${IMAGEGEN_VAL}, '$.userId') AS TEXT) IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
+  }
+  const kwRaw = String(keyword == null ? '' : keyword).trim().slice(0, 100);
+  if (kwRaw) {
+    const likeParam = '%' + likeEscape(kwRaw) + '%';
+    const likeClause = IMAGEGEN_LIKE_FIELDS
+      .map((field) => `COALESCE(json_extract(${IMAGEGEN_VAL}, '$.${field}'), '') LIKE ? ESCAPE '\\'`)
+      .join(' OR ');
+    let ftsKeys = [];
+    if (imageGenFtsReady && kwRaw.length >= 3) {
+      try {
+        const quoted = '"' + kwRaw.replace(/"/g, '""') + '"';
+        ftsKeys = db.prepare('SELECT recordKey FROM imagegen_fts WHERE imagegen_fts MATCH ?').all(quoted).map((r) => r.recordKey);
+      } catch { ftsKeys = []; }
+    }
+    if (ftsKeys.length) {
+      where.push(`(key IN (${ftsKeys.map(() => '?').join(',')}) OR (${likeClause}))`);
+      params.push(...ftsKeys);
+      for (let i = 0; i < IMAGEGEN_LIKE_FIELDS.length; i += 1) params.push(likeParam);
+    } else {
+      where.push(`(${likeClause})`);
+      for (let i = 0; i < IMAGEGEN_LIKE_FIELDS.length; i += 1) params.push(likeParam);
+    }
+  }
+  let keys = db.prepare(`SELECT key FROM kv WHERE ${where.join(' AND ')} ORDER BY key DESC`).all(...params).map((r) => r.key);
+  const total = keys.length;
+  const off = Math.max(0, Number(offset) || 0);
+  const lim = Math.max(0, Number(limit) || 0);
+  keys = lim > 0 ? keys.slice(off, off + lim) : keys.slice(off);
+  return { keys, total };
+}
+
+export async function kvImageGenDistinctModels() {
+  return db
+    .prepare(`SELECT DISTINCT json_extract(${IMAGEGEN_VAL}, '$.model') AS m FROM kv WHERE key GLOB 'imagegen_*' ORDER BY m ASC`)
+    .all()
+    .map((r) => String(r.m || ''))
+    .filter(Boolean);
+}
+
+// 指定时间之后已有生成记录覆盖的 computeId 集合（用于和算力流水对账，发现「有扣费但记录缺失」）。
+export async function kvImageGenComputeIdsSince(fromMs = 0) {
+  const sql = `SELECT DISTINCT json_extract(${IMAGEGEN_VAL}, '$.computeId') AS cid FROM kv
+    WHERE key GLOB 'imagegen_*' ${Number(fromMs) > 0 ? 'AND key >= ?' : ''}`;
+  const args = Number(fromMs) > 0 ? [imageGenKeyBound(fromMs)] : [];
+  return db.prepare(sql).all(...args).map((r) => String(r.cid || '')).filter(Boolean);
+}
+
+// 通用：按 JSON 字段等值过滤某前缀的 key（如 compute_ 里 reason='AI 全能设计'）。
+export async function kvListKeysByJsonEquals(prefix, jsonPath, value) {
+  const rows = db
+    .prepare(`SELECT key FROM kv WHERE key GLOB ? AND json_extract(${IMAGEGEN_VAL}, ?) = ? ORDER BY key ASC`)
+    .all(`${String(prefix || '')}*`, String(jsonPath || ''), value);
+  return rows.map((r) => r.key);
+}
+
+// 按手机号/昵称/微信号/邮箱模糊查用户 ID（user_/reg_ 键，返回去重后的 userId）。
+export async function kvImageGenSearchUserIds(keyword) {
+  const kwRaw = String(keyword == null ? '' : keyword).trim().slice(0, 60);
+  if (!kwRaw) return [];
+  const p = '%' + likeEscape(kwRaw) + '%';
+  const rows = db
+    .prepare(`SELECT key FROM kv WHERE (key GLOB 'user_*' OR key GLOB 'reg_*') AND (
+      COALESCE(json_extract(${IMAGEGEN_VAL}, '$.phone'), '') LIKE ? ESCAPE '\\'
+      OR COALESCE(json_extract(${IMAGEGEN_VAL}, '$.name'), '') LIKE ? ESCAPE '\\'
+      OR COALESCE(json_extract(${IMAGEGEN_VAL}, '$.wechat'), '') LIKE ? ESCAPE '\\'
+      OR COALESCE(json_extract(${IMAGEGEN_VAL}, '$.email'), '') LIKE ? ESCAPE '\\'
+      OR key LIKE ? ESCAPE '\\'
+    )`)
+    .all(p, p, p, p, p);
+  const ids = new Set();
+  for (const row of rows) {
+    const key = String(row.key || '');
+    const prefix = key.startsWith('user_') ? 'user_' : (key.startsWith('reg_') ? 'reg_' : '');
+    if (!prefix) continue;
+    const id = key.slice(prefix.length);
+    if (id) ids.add(id);
+  }
+  return [...ids];
 }
 
 // ===== 原子增减（通用，单语句原子，杜绝客户端读改写超卖）=====
