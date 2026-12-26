@@ -393,6 +393,8 @@ function extractMedia(result) {
     if (!url || typeof url !== 'string') return false;
     const lower = url.toLowerCase();
     if (/\.(mp4|mov|webm|mkv)(\?|$)/i.test(url)) return true;
+    // 带图片扩展名的地址不按视频算（如 .../video-cover.jpg 命中了 video hint）
+    if (/\.(png|jpg|jpeg|webp|gif|bmp|svg)(\?|$)/i.test(url)) return false;
     if (!/^https?:\/\//.test(url)) return false;
     const VIDEO_HINTS = ['video', 'vod', 'mp4', 'mov', 'webm'];
     return VIDEO_HINTS.some((h) => lower.includes(h));
@@ -401,8 +403,10 @@ function extractMedia(result) {
   const collect = (v) => {
     if (!v) return;
     if (typeof v === 'string') {
-      if (isImageUrl(v)) images.push(v);
-      else if (isVideoUrl(v)) videos.push(v);
+      // 先判视频再判图片：OSS 等视频地址（xxx.oss-cn-xxx.aliyuncs.com/xx.mp4）同时命中
+      // 图片域名 hint（oss-），先判图片会把视频误算成「1 张图」。
+      if (isVideoUrl(v)) videos.push(v);
+      else if (isImageUrl(v)) images.push(v);
     } else if (Array.isArray(v)) {
       v.forEach(collect);
     } else if (typeof v === 'object') {
@@ -483,11 +487,80 @@ function ImageThumbnail({ src, alt }) {
   );
 }
 
+// 远端视频可能带 Content-Disposition: attachment / x-oss-force-download（强制下载），
+// 部分浏览器会拒绝在 <video> 里内联播放，表现为空白/报错。直连播放失败或迟迟拿不到
+// 元数据时，自动退回 fetch → blob: 再交给 <video>；blob 地址不受响应头影响。
+// 直连正常的环境（如新版 Chrome）仍走原地址，不额外下载整段视频。
+const videoBlobUrlCache = new Map();
+const VIDEO_FALLBACK_DELAY_MS = 3000;
+
+function isRemoteVideoUrl(src) {
+  return typeof src === 'string' && /^https?:\/\//i.test(src);
+}
+
+function loadVideoBlobUrl(src) {
+  let pending = videoBlobUrlCache.get(src);
+  if (!pending) {
+    pending = fetch(src, { mode: 'cors', credentials: 'omit' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`video fetch ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => URL.createObjectURL(blob))
+      .catch((err) => {
+        videoBlobUrlCache.delete(src);
+        throw err;
+      });
+    videoBlobUrlCache.set(src, pending);
+  }
+  return pending;
+}
+
+function usePlayableVideoSrc(src) {
+  const [resolved, setResolved] = useState({ forSrc: '', value: '' });
+  const activeSrcRef = useRef(src);
+  const triedRef = useRef({ src: '', tried: false });
+  activeSrcRef.current = src;
+  // 还没拿到 blob 结果（或 src 已变化）时，永远先用当前 src
+  const playableSrc = resolved.forSrc === src ? resolved.value : src;
+
+  const fallbackToBlob = useCallback(() => {
+    if (!isRemoteVideoUrl(src)) return;
+    if (triedRef.current.src === src && triedRef.current.tried) return;
+    triedRef.current = { src, tried: true };
+    loadVideoBlobUrl(src)
+      .then((blobUrl) => {
+        if (activeSrcRef.current === src) setResolved({ forSrc: src, value: blobUrl });
+      })
+      .catch(() => { /* 拉取失败保持原地址，沿用原有失败表现 */ });
+  }, [src]);
+
+  return { playableSrc, fallbackToBlob };
+}
+
 function VideoThumbnail({ src, label, onPreview }) {
   const hostRef = useRef(null);
   const videoRef = useRef(null);
+  const lastProgressRef = useRef(0);
   const [loadFrame, setLoadFrame] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
+  const { playableSrc, fallbackToBlob } = usePlayableVideoSrc(src);
+
+  // 直连一直拿不到元数据且也没有下载进展 → 视为被强制下载拦截，切 blob 兜底
+  useEffect(() => {
+    if (!loadFrame || !isRemoteVideoUrl(playableSrc)) return undefined;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState >= 1) { clearInterval(timer); return; }
+      const progressing = lastProgressRef.current > startedAt && Date.now() - lastProgressRef.current < 2500;
+      if (!progressing && Date.now() - startedAt >= VIDEO_FALLBACK_DELAY_MS) {
+        clearInterval(timer);
+        fallbackToBlob();
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [loadFrame, playableSrc, fallbackToBlob]);
 
   useEffect(() => {
     const node = hostRef.current;
@@ -547,17 +620,18 @@ function VideoThumbnail({ src, label, onPreview }) {
       {loadFrame && (
         <video
           ref={videoRef}
-          src={src.includes('#') ? src : `${src}#t=0.1`}
+          src={playableSrc.includes('#') ? playableSrc : `${playableSrc}#t=0.1`}
           muted
           playsInline
           preload="auto"
           tabIndex={-1}
           aria-hidden="true"
+          onProgress={() => { lastProgressRef.current = Date.now(); }}
           onLoadedMetadata={requestCoverFrame}
           onCanPlay={requestCoverFrame}
           onSeeked={freezeCoverFrame}
           onTimeUpdate={freezeCoverFrame}
-          onError={() => setFrameReady(false)}
+          onError={() => { setFrameReady(false); fallbackToBlob(); }}
           className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity ${frameReady ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
@@ -572,6 +646,10 @@ function VideoThumbnail({ src, label, onPreview }) {
 }
 
 function VideoPreviewModal({ src, onClose }) {
+  const videoRef = useRef(null);
+  const lastProgressRef = useRef(0);
+  const { playableSrc, fallbackToBlob } = usePlayableVideoSrc(src);
+
   useEffect(() => {
     if (!src) return undefined;
     const onKeyDown = (event) => {
@@ -580,6 +658,22 @@ function VideoPreviewModal({ src, onClose }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [src, onClose]);
+
+  // 弹窗内直连播放失败（强制下载响应头）时同样切到 blob 兜底
+  useEffect(() => {
+    if (!src || !isRemoteVideoUrl(playableSrc)) return undefined;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState >= 1) { clearInterval(timer); return; }
+      const progressing = lastProgressRef.current > startedAt && Date.now() - lastProgressRef.current < 2500;
+      if (!progressing && Date.now() - startedAt >= VIDEO_FALLBACK_DELAY_MS) {
+        clearInterval(timer);
+        fallbackToBlob();
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [src, playableSrc, fallbackToBlob]);
 
   if (!src) return null;
   return (
@@ -591,7 +685,17 @@ function VideoPreviewModal({ src, onClose }) {
             <X size={20} />
           </button>
         </div>
-        <video key={src} src={src} controls playsInline preload="metadata" className="max-h-[78svh] w-full bg-black object-contain" />
+        <video
+          key={playableSrc}
+          ref={videoRef}
+          src={playableSrc}
+          controls
+          playsInline
+          preload="metadata"
+          onProgress={() => { lastProgressRef.current = Date.now(); }}
+          onError={fallbackToBlob}
+          className="max-h-[78svh] w-full bg-black object-contain"
+        />
         <div className="flex justify-end bg-slate-950 px-4 py-3">
           <a href={src} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/15">
             <Download size={14} /> 下载原视频
@@ -778,10 +882,12 @@ function ResultContent({ result, kind, outputFields, onPreviewVideo }) {
   // 兜底：旧的"按 kind 整体渲染"逻辑（保留兼容）
   const { text, images, videos } = extractMedia(result);
   const auto = !kind || kind === 'auto';
+  // kind 固定为 text，但整段结果就是一个视频地址（如「抖音视频下载」）时，也按视频渲染
+  const pureVideoText = kind === 'text' && videos.length > 0 && !images.length && videos.includes((text || '').trim());
   // 自适应：当 kind 未指定时按数据特征决定
   const effective = auto
     ? (images.length || videos.length ? (text ? 'mixed' : (images.length ? 'image' : 'video')) : 'text')
-    : kind;
+    : (pureVideoText ? 'video' : kind);
 
   if (effective === 'image') {
     return (

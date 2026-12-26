@@ -37,6 +37,8 @@ export function isVideoUrl(url) {
   if (!isCleanUrl(url)) return false;
   const lower = url.toLowerCase();
   if (VIDEO_EXTENSIONS.test(url)) return true;
+  // 带图片扩展名的地址不按视频算（避免 xxx/video-cover.jpg 命中 hint 被当成视频）
+  if (IMAGE_EXTENSIONS.test(url)) return false;
   return VIDEO_HINTS.some((h) => lower.includes(h));
 }
 
@@ -95,8 +97,9 @@ export function extractUrls(text) {
 export function extractMediaFromText(text) {
   const out = { images: [], videos: [], audios: [] };
   extractUrls(text).forEach((url) => {
-    if (isImageUrl(url)) out.images.push(url);
-    else if (isVideoUrl(url)) out.videos.push(url);
+    // 视频先判：OSS 视频地址（xxx.oss-cn-xxx.aliyuncs.com/xx.mp4）也包含图片 hint（oss-）
+    if (isVideoUrl(url)) out.videos.push(url);
+    else if (isImageUrl(url)) out.images.push(url);
     else if (isAudioUrl(url)) out.audios.push(url);
   });
   return out;
