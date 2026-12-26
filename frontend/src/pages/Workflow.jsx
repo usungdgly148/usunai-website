@@ -488,9 +488,10 @@ function ImageThumbnail({ src, alt }) {
 }
 
 // 远端视频可能带 Content-Disposition: attachment / x-oss-force-download（强制下载），
+// 或像抖音 CDN（*.douyinvod.com）那样按 Referer 防盗链（带本站 Referer 直接 403）；
 // 部分浏览器会拒绝在 <video> 里内联播放，表现为空白/报错。直连播放失败或迟迟拿不到
-// 元数据时，自动退回 fetch → blob: 再交给 <video>；blob 地址不受响应头影响。
-// 直连正常的环境（如新版 Chrome）仍走原地址，不额外下载整段视频。
+// 元数据时，自动退回 fetch（不带 Referer）→ blob: 再交给 <video>；blob 地址不受
+// 响应头影响。直连正常的环境仍走原地址，不额外下载整段视频。
 const videoBlobUrlCache = new Map();
 const VIDEO_FALLBACK_DELAY_MS = 3000;
 
@@ -501,7 +502,12 @@ function isRemoteVideoUrl(src) {
 function loadVideoBlobUrl(src) {
   let pending = videoBlobUrlCache.get(src);
   if (!pending) {
-    pending = fetch(src, { mode: 'cors', credentials: 'omit' })
+    pending = fetch(src, {
+      mode: 'cors',
+      credentials: 'omit',
+      // 必须去掉 Referer：抖音 CDN 对非抖音来源的 Referer 返回 403（<video> 无法单独关掉）
+      referrerPolicy: 'no-referrer',
+    })
       .then((res) => {
         if (!res.ok) throw new Error(`video fetch ${res.status}`);
         return res.blob();
