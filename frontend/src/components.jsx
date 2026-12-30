@@ -13,7 +13,7 @@ import {
 import QRCode from 'qrcode';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { cardSurfaceCss, gradientCss, hasCustomGradient } from './cardGradient.js';
+import { cardSurfaceCss, gradientCss, hasCustomGradient, isGlassCard, GLASS_CARD_BG } from './cardGradient.js';
 
 const ICON_MAP = {
   Home, FileText, Video, BookOpen, Radio, Image, Clapperboard, MessageCircle, Search, Briefcase, ShoppingBag,
@@ -238,6 +238,12 @@ export function Header() {
   const location = useLocation();
   const navigate = useNavigate();
   const isInternal = location.pathname.startsWith('/chat/') || location.pathname.startsWith('/workflow/');
+  // 与 App.jsx FrontLayout 同一判据：首页分类视图（?category= 非 all）时右侧内容区是 .mesh-bg，
+  // 顶栏改为同底色半透明，避免旧底色在 mesh 背景上压出一条色带。
+  const meshCategory = location.pathname === '/' && (() => {
+    const cat = new URLSearchParams(location.search).get('category') || '';
+    return cat !== '' && cat !== 'all';
+  })();
 
   // 公告未读红点：记录最近一次查看的最新发布时间，有新公告则显示红点
   const LAST_SEEN_KEY = 'clone_ann_last_seen';
@@ -271,7 +277,7 @@ export function Header() {
   };
 
   return (
-    <header className="sticky top-0 z-30 h-16 bg-[#f0f4f9]/80 backdrop-blur-md border-b border-slate-200/60 flex items-center justify-between px-4 md:px-6 gap-3">
+    <header className={`sticky top-0 z-30 h-16 ${meshCategory ? 'bg-[#f4f7fb]/80' : 'bg-[#f0f4f9]/80'} backdrop-blur-md border-b border-slate-200/60 flex items-center justify-between px-4 md:px-6 gap-3`}>
       <div className="flex items-center gap-3 md:gap-4 shrink-0">
         {!isInternal && (
           <button onClick={() => setSidebarOpen(true)} className="md:hidden w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
@@ -1558,17 +1564,21 @@ export function AgentCard({ item, to, featured = false, className = '' }) {
    * ⚠️ 角度一律走 gradientCss（唯一实现）—— 不要再写 `Number(x) || 30`，那会把 0° 换成 30°。
    */
   const useTheme = hasCustomGradient(item) ? null : theme;
+  // 2026-12-26：后台「卡片样式快捷选择」选玻璃卡片时，卡片铺 .glass-card（半透明白 + 毛玻璃），
+  // 此时强制走浅色文字/图标（isDark=false），否则 private 类目会白字压在玻璃白底上看不清。
+  const glassCard = isGlassCard(item);
   // 深色判定必须跟着「真正生效的那层背景」走：private 主题是深色底，
   // 若自定义渐变（多半是浅色）赢了却仍按深色渲染，白色徽标/图标落到浅底上会看不清。
-  const isDark = !!useTheme?.dark;
+  const isDark = !glassCard && !!useTheme?.dark;
   const headerBg = useTheme ? useTheme.header : gradientCss(item, preset.from, preset.to);
   /*
    * 2026-11-18：卡片表面 = 白色半透明蒙版 + 渐变。浓度由后台「卡片蒙版透明度」逐张配（item.maskOpacity），
    * 没配过时走 CARD_MASK_OPACITY_DEFAULT（20%），只为柔化偏重的颜色，不替换渐变的色相/方向。
    * ⚠️ 深色类目（private）**不压白蒙版**：白蒙版会把深色卡提亮成灰，白字立刻掉对比度；
    *    深色卡靠 isDark 自己保证可读性，蒙版对它只会帮倒忙。
+   * ⚠️ 玻璃卡片直接用 .glass-card 的底色，不再叠渐变/蒙版（后台预览与网页卡片同一口径）。
    */
-  const surfaceBg = isDark ? headerBg : cardSurfaceCss(headerBg, item.maskOpacity);
+  const surfaceBg = glassCard ? GLASS_CARD_BG : (isDark ? headerBg : cardSurfaceCss(headerBg, item.maskOpacity));
 
   /*
    * 2026-11-03：卡片左上角的「智能体 / 工作流」类型角标已按主人要求整体移除（网页端 + 小程序端）。
@@ -1654,7 +1664,7 @@ export function AgentCard({ item, to, featured = false, className = '' }) {
             需要压一层浅色只用 `surfaceBg`（由 cardGradient.js 统一拼），不动卡片底色。
          ⚠️ 交互态（hover/focus）**不改背景**：与改版前一致，只做描边/阴影/位移，避免 hover 时渐变被打断。 */
       style={{ background: surfaceBg }}
-      className={`group flex h-full flex-col overflow-hidden rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14)] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${featured ? 'border-brand-200' : 'border-slate-200'} ${className}`}
+      className={`group flex h-full flex-col overflow-hidden rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-[0_10px_28px_-8px_rgba(15,23,42,0.14)] focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 ${glassCard ? 'glass-card' : (featured ? 'border-brand-200' : 'border-slate-200')} ${className}`}
     >
       {featured ? (
         /* 首页那张 2 列宽的卡：md 以上改成「图标在左、文字在右」的横排，

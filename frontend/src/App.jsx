@@ -59,12 +59,16 @@ function FrontLayout() {
   if (location.pathname.startsWith('/admin')) return null;
 
   const isInternal = location.pathname.startsWith('/chat/') || location.pathname.startsWith('/workflow/');
+  // 2026-12-26：左侧边栏点击任一分类 → 首页 ?category=<id>，右侧内容区切为 .mesh-bg；
+  // 分类切回「全部」或回到首页（无 category）时自动恢复原背景。只改背景类，不动布局。
+  const categoryParam = new URLSearchParams(location.search).get('category') || '';
+  const meshBackground = location.pathname === '/' && categoryParam !== '' && categoryParam !== 'all';
   const { computePackages, rechargeInfo, rechargeModalOpen, rechargeExpiryDate, rechargeHideExpiry, closeRechargeModal } = useStore();
 
   return (
     <div className="min-h-screen bg-[#f0f4f9]">
       {!isInternal && <Sidebar />}
-      <div className={`min-h-screen flex flex-col ${isInternal ? '' : 'ml-0 md:ml-[25%]'}`}>
+      <div className={`min-h-screen flex flex-col ${isInternal ? '' : 'ml-0 md:ml-[25%]'} ${meshBackground ? 'mesh-bg' : ''}`}>
         <Header />
         <main className={`flex-1 ${isInternal ? '' : 'px-4 sm:px-6 md:px-8 py-6'}`}>
           <Suspense fallback={<RouteLoading />}>

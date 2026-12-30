@@ -11,7 +11,9 @@ const rules = [
   ["private-key", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----(?:\\n|\r?\n)[A-Za-z0-9+/]{32,}/],
   ["tencent-secret-id", /AKID[A-Za-z0-9]{12,}/],
   ["aliyun-access-id", /LTAI[A-Za-z0-9]{12,}/],
-  ["api-key-literal", /(?<![A-Za-z0-9])(?:sk|pat)[-_.][A-Za-z0-9_.-]{16,}/],
+  // 分隔符只认 - / _：压缩后的 JS 里会出现 `sk.someLongProperty.anotherProperty` 这种变量属性链
+  // （2026-12-26 构建产物实测误报），真实 key 前缀（sk- / sk_ / pat_ / pat-）不会用点。
+  ["api-key-literal", /(?<![A-Za-z0-9])(?:sk|pat)[-_][A-Za-z0-9_.-]{16,}/],
   ["jwt-literal", /eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{8,}/],
   ["secret-assignment", /(?:password|secret(?:key)?|api[_-]?key|token)\s*[:=]\s*["'][A-Za-z0-9_.+/=-]{24,}["']/i],
 ];

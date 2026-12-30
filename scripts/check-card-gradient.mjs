@@ -4,11 +4,16 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CARD_MASK_OPACITY_DEFAULT,
+  CARD_STYLE_GLASS,
+  CARD_STYLES,
   cardSurfaceCss,
+  GLASS_CARD_BG,
   GRADIENT_ANGLE_DEFAULT,
   gradientCss,
   hasCustomGradient,
+  isGlassCard,
   maskOverlayCss,
+  resolveCardStyle,
   resolveGradientAngle,
   resolveMaskOpacity,
 } from '../frontend/src/cardGradient.js';
@@ -98,6 +103,26 @@ assert.equal(cardSurfaceCss('linear-gradient(135deg, #DBEAFE, #FFFFFF)', 30),
   '蒙版在下标 0、原渐变原样挂在后面 —— 色相与角度都不许被改');
 assert.ok(cardSurfaceCss('X', 30).endsWith(', X'), '原背景必须完整保留在末尾');
 
+// ── ⑥b 卡片样式快捷选择：玻璃卡片（.glass-card）──────────────────────────────
+assert.equal(CARD_STYLE_GLASS, 'glass');
+assert.equal(resolveCardStyle({}), 'default', '没配置样式时走默认渐变');
+assert.equal(resolveCardStyle({ cardStyle: 'glass' }), 'glass');
+assert.equal(resolveCardStyle({ cardStyle: 'unknown' }), 'default', '脏数据一律回落默认样式');
+assert.equal(isGlassCard({ cardStyle: 'glass' }), true);
+assert.equal(isGlassCard({}), false);
+assert.ok(Array.isArray(CARD_STYLES) && CARD_STYLES.some(s => s.value === CARD_STYLE_GLASS), '快捷选项里必须有玻璃卡片');
+assert.equal(GLASS_CARD_BG, 'rgba(255,255,255,0.68)', '玻璃卡片底色必须与 .glass-card background 同值');
+
+const indexCss = fs.readFileSync(path.join(FRONTEND_SRC, 'index.css'), 'utf8');
+assert.ok(/\.glass-card\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.68\)/.test(indexCss),
+  'index.css 必须定义 .glass-card 且底色为 rgba(255,255,255,0.68)');
+assert.ok(/\.glass-card\s*\{[^}]*backdrop-filter:\s*blur\(22px\)\s*saturate\(125%\)/.test(indexCss),
+  '.glass-card 必须带 blur(22px) saturate(125%)');
+assert.ok(/\.glass-card\s*\{[^}]*box-shadow:\s*0 10px 28px rgba\(15,\s*23,\s*42,\s*0\.05\)/.test(indexCss),
+  '.glass-card 阴影必须与配置一致');
+assert.ok(/\.mesh-bg\s*\{[^}]*background-color:\s*#f4f7fb/.test(indexCss),
+  'index.css 必须定义 .mesh-bg（分类视图背景）');
+
 // ── ⑦ 源码契约：三个消费方都必须共用同一个实现（不许再内联一份）──────────────
 const read = (rel) => fs.readFileSync(path.join(FRONTEND_SRC, rel), 'utf8');
 
@@ -115,7 +140,16 @@ for (const rel of ['pages/AdminAgentEdit.jsx', 'pages/AdminWorkflowEdit.jsx']) {
   // 2026-11-18：预览必须连蒙版一起算，否则管理员调浓度时预览不变 = 又是「看到的是假象」
   assert.ok(src.includes('cardSurfaceCss(gradientCss(form'), `${rel} 的渐变预览必须叠上蒙版（cardSurfaceCss）`);
   assert.ok(src.includes('maskOpacity'), `${rel} 必须有「蒙版透明度」配置项`);
+  // 2026-12-26：基础信息必须有「卡片样式快捷选择」（CARD_STYLES 唯一真源），预览同步玻璃样式
+  assert.ok(src.includes('CARD_STYLES'), `${rel} 必须有「卡片样式快捷选择」`);
+  assert.ok(src.includes('isGlassCard(form)'), `${rel} 的卡片预览必须反映玻璃卡片选择`);
 }
+
+// 卡片根节点：玻璃卡片走 .glass-card，且深色类目在玻璃卡片下强制浅色文字
+assert.ok(card.includes('isGlassCard(item)'), '网页卡片必须读取 item.cardStyle（唯一实现 isGlassCard）');
+assert.ok(card.includes("'glass-card'"), '网页卡片必须给玻璃卡片挂 .glass-card 类');
+const appSrc = read('App.jsx');
+assert.ok(appSrc.includes("'mesh-bg'"), 'App.jsx 必须在分类视图给右侧内容区挂 .mesh-bg');
 
 // 卡片根节点必须用「蒙版 + 渐变」的合成结果，不许退回只铺裸渐变（否则后台配置项形同虚设）
 assert.ok(card.includes('const surfaceBg ='), 'components.jsx 必须用 surfaceBg 承载卡片背景');

@@ -106,3 +106,27 @@ export function cardSurfaceCss(bg, opacity) {
   const mask = maskOverlayCss(opacity);
   return mask ? mask + ', ' + bg : bg;
 }
+
+/**
+ * 卡片样式快捷选择（2026-12-26 主人新增）：
+ *   default = 原有「蒙版 + 渐变」；glass = 玻璃卡片（index.css 的 .glass-card）。
+ * 唯一真源在这里：网页卡片（components.jsx）、后台两个编辑页（快捷选择 + 预览）共用同一套取值。
+ */
+export const CARD_STYLE_DEFAULT = 'default';
+export const CARD_STYLE_GLASS = 'glass';
+export const CARD_STYLES = [
+  { value: CARD_STYLE_DEFAULT, label: '默认渐变', hint: '使用渐变与蒙版' },
+  { value: CARD_STYLE_GLASS, label: '玻璃卡片', hint: '毛玻璃白卡' },
+];
+
+/** 未配置或脏数据一律回落默认样式，只有明确等于 'glass' 才启用玻璃卡片。 */
+export function resolveCardStyle(item) {
+  return item && item.cardStyle === CARD_STYLE_GLASS ? CARD_STYLE_GLASS : CARD_STYLE_DEFAULT;
+}
+
+export function isGlassCard(item) {
+  return resolveCardStyle(item) === CARD_STYLE_GLASS;
+}
+
+/** 玻璃卡片底色 —— 与 index.css 的 .glass-card background 同值，卡片根节点仍由 surfaceBg 承载。 */
+export const GLASS_CARD_BG = 'rgba(255,255,255,0.68)';

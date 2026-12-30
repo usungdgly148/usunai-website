@@ -9,7 +9,7 @@ import {
 import { Card, AdminIconPicker, TutorialSettings, renderIcon, Toggle, PrimaryButton, SecondaryButton, Modal } from '../adminUI.jsx';
 import { listCozeWorkspaces, listCozeWorkflows, getCozeWorkflowInfo, runWorkflow } from '../cozeApi.js';
 import { ASSET_CATEGORY_OPTIONS } from '../assetUtils.js';
-import { cardSurfaceCss, gradientCss, resolveMaskOpacity } from '../cardGradient.js';
+import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, GLASS_CARD_BG } from '../cardGradient.js';
 
 const COLOR_OPTIONS = ['bg-blue-600', 'bg-rose-600', 'bg-emerald-600', 'bg-amber-600', 'bg-violet-600', 'bg-slate-700', 'bg-cyan-600', 'bg-teal-600'];
 
@@ -85,6 +85,8 @@ const blankForm = {
   gradientFrom: '#CFFAFE', gradientTo: '#FFFFFF', gradientAngle: 30,
   // 卡片白色蒙版浓度（%）：叠在渐变之上、只降饱和不换色。0 = 不蒙版。
   maskOpacity: 20,
+  // 卡片样式快捷选择：default = 默认渐变；glass = 玻璃卡片（.glass-card）
+  cardStyle: 'default',
 };
 
 const GRADIENT_PRESETS = {
@@ -871,6 +873,20 @@ export default function AdminWorkflowEdit({ isNew: isNewProp }) {
               ))}
             </div>
           </Field>
+          <Field label="卡片样式快捷选择" hint="选择「玻璃卡片」后，前台卡片应用毛玻璃样式（此时渐变与蒙版不生效）">
+            <div className="grid grid-cols-2 gap-2">
+              {CARD_STYLES.map(s => {
+                const active = resolveCardStyle(form) === s.value;
+                return (
+                  <button type="button" key={s.value} onClick={() => set({ cardStyle: s.value })}
+                    className={`rounded-lg border px-2.5 py-2 text-left transition ${active ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+                    <div className="text-xs font-medium">{s.label}</div>
+                    <div className="text-[10px] text-slate-400 mt-0.5">{s.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="渐变起始色"><div className="flex items-center gap-2"><input type="color" value={form.gradientFrom} onChange={e => set({ gradientFrom: e.target.value })} className="w-10 h-9 p-0 border border-slate-200 rounded-lg cursor-pointer" /><input value={form.gradientFrom} onChange={e => set({ gradientFrom: e.target.value })} className={inputCls} /></div></Field>
             <Field label="渐变结束色"><div className="flex items-center gap-2"><input type="color" value={form.gradientTo} onChange={e => set({ gradientTo: e.target.value })} className="w-10 h-9 p-0 border border-slate-200 rounded-lg cursor-pointer" /><input value={form.gradientTo} onChange={e => set({ gradientTo: e.target.value })} className={inputCls} /></div></Field>
@@ -895,8 +911,9 @@ export default function AdminWorkflowEdit({ isNew: isNewProp }) {
               <span className="text-slate-400 text-xs">°</span>
             </div>
             {/* 预览与线上卡片同一套算法（cardGradient.js）：旧写法的 `|| 30` 会把 0° 显示成 30°；
-                蒙版同理，`|| 30` 会让 0% 关不掉。预览已叠蒙版层，所见即卡片所得。 */}
-            <div className="h-12 rounded-lg border border-slate-200 mt-2" style={{ background: cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
+                蒙版同理，`|| 30` 会让 0% 关不掉。预览已叠蒙版层，所见即卡片所得；
+                玻璃卡片同样按卡片根节点的 .glass-card 呈现。 */}
+            <div className={`h-12 rounded-lg border border-slate-200 mt-2 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? GLASS_CARD_BG : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
           </Field>
           {/* 2026-10-21：「排序」输入框已按主人要求移除 —— 顺序统一由「项目管理」列表的上下箭头调整，
               这里不再暴露 sortOrder；编辑保存时仍带原值（来自 existing 展开），不会被清掉。 */}
