@@ -70,7 +70,7 @@ function FrontLayout() {
   return (
     <div className={`min-h-screen ${meshBackground ? 'mesh-bg' : 'bg-[#f0f4f9]'}`}>
       {!isInternal && <Sidebar meshBackground={meshBackground} />}
-      <div className={`min-h-screen flex flex-col ${isInternal ? '' : 'ml-0 md:ml-[25%]'} ${meshBackground ? 'mesh-bg' : ''}`}>
+      <div className={`min-h-screen flex flex-col ${isInternal ? '' : 'ml-0 md:ml-[25%]'}`}>
         <Header />
         <main className={`flex-1 ${isInternal ? '' : 'px-4 sm:px-6 md:px-8 py-6'}`}>
           <Suspense fallback={<RouteLoading />}>

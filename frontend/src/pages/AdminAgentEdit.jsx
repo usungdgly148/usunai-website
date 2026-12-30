@@ -9,7 +9,7 @@ import OpeningEditor from '../components/OpeningEditor.jsx';
 import { OfficialMarkdown } from '../officialMarkdown.jsx';
 import { listKnowledgeBases } from '../knowledgeApi.js';
 import { ASSET_CATEGORY_OPTIONS } from '../assetUtils.js';
-import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, GLASS_CARD_BG } from '../cardGradient.js';
+import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, glassCardBgCss } from '../cardGradient.js';
 
 const COLOR_OPTIONS = ['bg-blue-600', 'bg-rose-600', 'bg-emerald-600', 'bg-amber-600', 'bg-violet-600', 'bg-slate-700', 'bg-cyan-600', 'bg-teal-600'];
 
@@ -88,7 +88,7 @@ export default function AdminAgentEdit({ isNew: isNewProp }) {
   const { id } = useParams();
   const isNew = isNewProp || id === 'new';
   const navigate = useNavigate();
-  const { agents, sortedCategories, updateAgent, addAgent, authProviders, refreshAllConfig } = useStore();
+  const { agents, sortedCategories, updateAgent, addAgent, authProviders, refreshAllConfig, siteConfig } = useStore();
   useEffect(() => { refreshAllConfig(); }, [refreshAllConfig]);
   const existing = !isNew ? agents.find(a => a.id === id) : null;
 
@@ -587,7 +587,7 @@ export default function AdminAgentEdit({ isNew: isNewProp }) {
             {/* 预览必须与线上卡片同一套算法（cardGradient.js），否则管理员看到的是假象：
                 旧写法用 `… || 30` 取角度，会把 0° 显示成 30°；蒙版同理，`|| 30` 会让 0% 关不掉。
                 预览已叠上蒙版层，所见即卡片所得；玻璃卡片同样按卡片根节点的 .glass-card 呈现。 */}
-            <div className={`h-12 rounded-lg border border-slate-200 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? GLASS_CARD_BG : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
+            <div className={`h-12 rounded-lg border border-slate-200 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? glassCardBgCss(siteConfig.glassCardOpacity) : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
           </div>
           {/* 2026-10-21：「排序权重」输入框已按主人要求移除 —— 顺序统一由「项目管理」列表的上下箭头调整，
               这里不再暴露 sortOrder；编辑保存时 storeForm 仍带原值（来自 existing 展开），不会被清掉。 */}

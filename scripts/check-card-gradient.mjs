@@ -8,12 +8,17 @@ import {
   CARD_STYLES,
   cardSurfaceCss,
   GLASS_CARD_BG,
+  GLASS_CARD_OPACITY_DEFAULT,
+  GLASS_CARD_OPACITY_MAX,
+  GLASS_CARD_OPACITY_MIN,
+  glassCardBgCss,
   GRADIENT_ANGLE_DEFAULT,
   gradientCss,
   hasCustomGradient,
   isGlassCard,
   maskOverlayCss,
   resolveCardStyle,
+  resolveGlassCardOpacity,
   resolveGradientAngle,
   resolveMaskOpacity,
 } from '../frontend/src/cardGradient.js';
@@ -113,6 +118,19 @@ assert.equal(isGlassCard({}), false);
 assert.ok(Array.isArray(CARD_STYLES) && CARD_STYLES.some(s => s.value === CARD_STYLE_GLASS), '快捷选项里必须有玻璃卡片');
 assert.equal(GLASS_CARD_BG, 'rgba(255,255,255,0.68)', '玻璃卡片底色必须与 .glass-card background 同值');
 
+// ── ⑥c 卡片背景透明度（后台可配，siteConfig.glassCardOpacity）：始终保持半透明 ──────────
+assert.equal(GLASS_CARD_OPACITY_DEFAULT, 68, '默认不透明度 68% 必须与 .glass-card 0.68 一致');
+assert.equal(resolveGlassCardOpacity(undefined), 68);
+assert.equal(resolveGlassCardOpacity(''), 68);
+assert.equal(resolveGlassCardOpacity('abc'), 68);
+assert.equal(resolveGlassCardOpacity(50), 50);
+assert.equal(resolveGlassCardOpacity('75'), 75);
+assert.equal(resolveGlassCardOpacity(0), GLASS_CARD_OPACITY_MIN, '低于下限要夹紧（保持半透明）');
+assert.equal(resolveGlassCardOpacity(100), GLASS_CARD_OPACITY_MAX, '高于上限要夹紧（不允许变全不透明）');
+assert.ok(GLASS_CARD_OPACITY_MIN > 0 && GLASS_CARD_OPACITY_MAX < 100, '透明度区间必须保持毛玻璃半透明');
+assert.equal(glassCardBgCss(68), 'rgba(255,255,255,0.68)');
+assert.equal(glassCardBgCss(50), 'rgba(255,255,255,0.5)');
+
 const indexCss = fs.readFileSync(path.join(FRONTEND_SRC, 'index.css'), 'utf8');
 assert.ok(/\.glass-card\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.68\)/.test(indexCss),
   'index.css 必须定义 .glass-card 且底色为 rgba(255,255,255,0.68)');
@@ -150,8 +168,14 @@ for (const rel of ['pages/AdminAgentEdit.jsx', 'pages/AdminWorkflowEdit.jsx']) {
 // 卡片根节点：玻璃卡片走 .glass-card，且深色类目在玻璃卡片下强制浅色文字
 assert.ok(card.includes('isGlassCard(item)'), '网页卡片必须读取 item.cardStyle（唯一实现 isGlassCard）');
 assert.ok(card.includes("'glass-card'"), '网页卡片必须给玻璃卡片挂 .glass-card 类');
+assert.ok(card.includes('glassCardBgCss(siteConfig.glassCardOpacity)'), '网页玻璃卡片底色必须读取后台配置的透明度');
 const appSrc = read('App.jsx');
-assert.ok(appSrc.includes("'mesh-bg'"), 'App.jsx 必须在分类视图给右侧内容区挂 .mesh-bg');
+assert.ok(appSrc.includes("'mesh-bg'"), 'App.jsx 必须在分类视图给页面根容器挂 .mesh-bg');
+assert.ok(!appSrc.includes("${meshBackground ? 'mesh-bg' : ''}"), '右侧内容区不应再单独绘制第二层 mesh 背景（与侧栏共用根容器背景）');
+const storeSrc = read('store.jsx');
+assert.ok(storeSrc.includes('glassCardOpacity'), 'siteConfig 必须持久化玻璃卡片背景透明度');
+const adminSettingsSrc = read('pages/AdminSettings.jsx');
+assert.ok(adminSettingsSrc.includes('卡片背景透明度') && adminSettingsSrc.includes('glassCardBgCss'), '后台系统设置必须提供卡片背景透明度配置项与保存');
 
 // 卡片根节点必须用「蒙版 + 渐变」的合成结果，不许退回只铺裸渐变（否则后台配置项形同虚设）
 assert.ok(card.includes('const surfaceBg ='), 'components.jsx 必须用 surfaceBg 承载卡片背景');

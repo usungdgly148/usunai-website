@@ -3,6 +3,7 @@ import { MOCK_AGENTS, MOCK_WORKFLOWS, MOCK_CATEGORIES, MOCK_CATEGORY_GROUPS, MOC
 import { tryWriteSingleKey, writeAdminSingleKey } from './singleKeySync.js';
 import { apiFetch, adminFetch, getToken, setToken, clearToken, getAdminToken, setAdminToken, clearAdminToken } from './authFetch.js';
 import { isUserDisabled } from './user-disabled.js';
+import { GLASS_CARD_OPACITY_DEFAULT } from './cardGradient.js';
 
 function safeLocalStorageSet(key, value) {
   try {
@@ -558,6 +559,8 @@ export function StoreProvider({ children }) {
     slogan: 'AI 智能体平台 · 让获客更简单',
     icp: '粤ICP备2025460328号-3',
     domain: 'my-shop',
+    // 毛玻璃卡片背景透明度（白色不透明度 %，10–90 = 始终保持半透明；默认 68 与 .glass-card 同源）
+    glassCardOpacity: GLASS_CARD_OPACITY_DEFAULT,
   };
   const [siteConfig, setSiteConfig] = useState(() => {
     try {

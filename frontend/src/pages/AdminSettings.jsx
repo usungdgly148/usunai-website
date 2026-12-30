@@ -1,8 +1,9 @@
 import { useStore } from '../store.jsx';
 import { useState, useRef, useEffect } from 'react';
-import { Settings, Users, Shield, Building2, FileText, Clock, Pencil, Ban, CheckCircle, Plus, Trash2, Upload, X, Image as ImageIcon } from 'lucide-react';
+import { Settings, Users, Shield, Building2, FileText, Clock, Pencil, Ban, CheckCircle, Plus, Trash2, Upload, X, Image as ImageIcon, SlidersHorizontal } from 'lucide-react';
 import { AdminPageHeader, Card, Modal, PrimaryButton, SecondaryButton, StatusBadge } from '../adminUI.jsx';
 import { tryUploadToBlob } from '../blobUpload.js';
+import { GLASS_CARD_OPACITY_DEFAULT, GLASS_CARD_OPACITY_MIN, GLASS_CARD_OPACITY_MAX, resolveGlassCardOpacity, glassCardBgCss } from '../cardGradient.js';
 
 const ROLE_LABEL = { super: '超级管理员', operator: '运营', customer_service: '客服' };
 
@@ -18,6 +19,9 @@ export default function AdminSettings() {
   const [tenantDirty, setTenantDirty] = useState(false);
   const [seoDraft, setSeoDraft] = useState({ slogan: siteConfig.slogan });
   const [seoDirty, setSeoDirty] = useState(false);
+  // 界面外观：毛玻璃卡片背景透明度（%）。与 siteConfig 解耦成草稿，保存时写回 KV，刷新后保留。
+  const [uiDraft, setUiDraft] = useState(() => resolveGlassCardOpacity(siteConfig.glassCardOpacity));
+  const [uiDirty, setUiDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   // 水合完成前 / 服务端数据回来后，自动用最新 siteConfig 刷新草稿（仅当用户未在本页改动，避免覆盖未保存编辑）
   useEffect(() => {
@@ -26,6 +30,9 @@ export default function AdminSettings() {
   useEffect(() => {
     if (!seoDirty) setSeoDraft({ slogan: siteConfig.slogan });
   }, [siteConfig, seoDirty]);
+  useEffect(() => {
+    if (!uiDirty) setUiDraft(resolveGlassCardOpacity(siteConfig.glassCardOpacity));
+  }, [siteConfig, uiDirty]);
   const logofileRef = useRef(null);
 
   const handleLogoChange = async (e) => {
@@ -58,11 +65,12 @@ export default function AdminSettings() {
       />
 
       {/* Tab */}
-      <div className="flex bg-white border border-slate-200 rounded-lg p-1 w-fit">
+      <div className="flex flex-wrap bg-white border border-slate-200 rounded-lg p-1 w-fit">
         {[
           { key: 'account', label: '管理员账号', icon: Users },
           { key: 'tenant', label: '租户信息', icon: Building2 },
           { key: 'seo', label: '前台 SEO', icon: FileText },
+          { key: 'appearance', label: '界面外观', icon: SlidersHorizontal },
           { key: 'logs', label: '操作日志', icon: Clock },
         ].map(t => (
           <button key={t.key} onClick={() => setTab(t.key)} className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-sm font-medium transition ${tab === t.key ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}>
@@ -198,6 +206,56 @@ export default function AdminSettings() {
                 }}
               >{saving ? '保存中…' : '保存配置'}</PrimaryButton>
               {seoDirty && <span className="text-xs text-amber-600">有未保存的修改</span>}
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {tab === 'appearance' && (
+        <Card className="p-6 max-w-2xl">
+          <h2 className="font-bold text-slate-900 mb-5 flex items-center gap-2"><SlidersHorizontal size={18} className="text-blue-600" /> 界面外观</h2>
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">卡片背景透明度</label>
+              <p className="text-xs text-slate-400 mb-2">
+                仅对「玻璃卡片」样式生效：控制毛玻璃卡片白色背景的不透明度，数值越小越透明，背景模糊效果始终保留（{GLASS_CARD_OPACITY_MIN}%–{GLASS_CARD_OPACITY_MAX}%，默认 {GLASS_CARD_OPACITY_DEFAULT}%）。
+              </p>
+              <div className="flex items-center gap-3">
+                <input type="range" min={GLASS_CARD_OPACITY_MIN} max={GLASS_CARD_OPACITY_MAX} step="1"
+                  value={uiDraft}
+                  onChange={e => { setUiDraft(Number(e.target.value)); setUiDirty(true); }}
+                  className="flex-1 accent-blue-600" />
+                <div className="flex items-center gap-1">
+                  <input type="number" min={GLASS_CARD_OPACITY_MIN} max={GLASS_CARD_OPACITY_MAX}
+                    value={uiDraft}
+                    onChange={e => { setUiDraft(resolveGlassCardOpacity(e.target.value)); setUiDirty(true); }}
+                    className="w-20 px-3 py-2 border border-slate-300 rounded-lg text-sm text-center focus:outline-none focus:border-blue-500" />
+                  <span className="text-slate-400 text-xs">%</span>
+                </div>
+              </div>
+              <div className="mt-4 rounded-xl border border-slate-200 p-5 flex items-center gap-4"
+                style={{ backgroundImage: 'radial-gradient(circle at 15% 20%, rgba(168,208,255,0.55), transparent 45%), radial-gradient(circle at 80% 70%, rgba(255,198,178,0.50), transparent 50%), linear-gradient(#f4f7fb,#f4f7fb)' }}>
+                <div className="glass-card rounded-2xl p-4 w-56" style={{ background: glassCardBgCss(uiDraft) }}>
+                  <div className="text-sm font-semibold text-slate-900">毛玻璃卡片预览</div>
+                  <div className="text-xs text-slate-500 mt-1">半透明背景 · blur(22px)</div>
+                </div>
+                <span className="text-xs text-slate-500">当前 {uiDraft}%</span>
+              </div>
+            </div>
+            <div className="pt-2 flex items-center gap-3">
+              <PrimaryButton
+                disabled={saving || !uiDirty}
+                onClick={async () => {
+                  setSaving(true);
+                  const next = resolveGlassCardOpacity(uiDraft);
+                  const r = await updateSiteConfig({ glassCardOpacity: next });
+                  setUiDraft(next);
+                  setUiDirty(false);
+                  setSaving(false);
+                  if (r && r.ok === false) window.alert('保存失败：' + (r.msg || '请重试'));
+                }}
+              >{saving ? '保存中…' : '保存设置'}</PrimaryButton>
+              {uiDirty && <span className="text-xs text-amber-600">有未保存的修改</span>}
             </div>
           </div>
         </Card>

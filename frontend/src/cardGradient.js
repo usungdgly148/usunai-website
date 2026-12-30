@@ -128,5 +128,23 @@ export function isGlassCard(item) {
   return resolveCardStyle(item) === CARD_STYLE_GLASS;
 }
 
-/** 玻璃卡片底色 —— 与 index.css 的 .glass-card background 同值，卡片根节点仍由 surfaceBg 承载。 */
-export const GLASS_CARD_BG = 'rgba(255,255,255,0.68)';
+/**
+ * 玻璃卡片背景底色（2026-12-26 新增；2026-12-30 改为可由后台配置透明度）。
+ * 透明度是白色背景的不透明度（%）：越小越透，范围 10–90 以保证始终是「半透明毛玻璃」。
+ * 唯一真源：网页卡片（components.jsx）、后台两个编辑页预览、后台系统设置页共用。
+ */
+export const GLASS_CARD_OPACITY_DEFAULT = 68;
+export const GLASS_CARD_OPACITY_MIN = 10;
+export const GLASS_CARD_OPACITY_MAX = 90;
+export function resolveGlassCardOpacity(value) {
+  if (value === null || value === undefined || value === '') return GLASS_CARD_OPACITY_DEFAULT;
+  if (typeof value !== 'number' && typeof value !== 'string') return GLASS_CARD_OPACITY_DEFAULT;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return GLASS_CARD_OPACITY_DEFAULT;
+  return Math.max(GLASS_CARD_OPACITY_MIN, Math.min(GLASS_CARD_OPACITY_MAX, Math.round(n)));
+}
+export function glassCardBgCss(opacity) {
+  const o = resolveGlassCardOpacity(opacity);
+  return 'rgba(255,255,255,' + String(o / 100) + ')';
+}
+export const GLASS_CARD_BG = glassCardBgCss(GLASS_CARD_OPACITY_DEFAULT);

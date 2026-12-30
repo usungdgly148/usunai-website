@@ -13,7 +13,7 @@ import {
 import QRCode from 'qrcode';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { cardSurfaceCss, gradientCss, hasCustomGradient, isGlassCard, GLASS_CARD_BG } from './cardGradient.js';
+import { cardSurfaceCss, gradientCss, hasCustomGradient, isGlassCard, glassCardBgCss } from './cardGradient.js';
 
 const ICON_MAP = {
   Home, FileText, Video, BookOpen, Radio, Image, Clapperboard, MessageCircle, Search, Briefcase, ShoppingBag,
@@ -96,7 +96,10 @@ export function Sidebar({ meshBackground = false } = {}) {
       {sidebarOpen && (
         <div className="overlay-fade fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
-      <aside className={`fixed left-0 top-0 h-screen w-[280px] max-w-[85vw] ${meshBackground ? 'mesh-bg' : 'bg-[#f0f4f9]'} flex flex-col z-50 transition-transform duration-300 md:w-1/4 md:max-w-[320px] md:min-w-[240px] md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      {/* 2026-12-30：整页只由 FrontLayout 根容器绘制一张 .mesh-bg（fixed 满屏背景图）。
+          分类视图下侧栏透明，与右侧卡片区共用同一张背景，避免侧栏/内容区各自绘制导致色差或接缝；
+          非分类视图仍保留原 #f0f4f9 底色。 */}
+      <aside className={`fixed left-0 top-0 h-screen w-[280px] max-w-[85vw] ${meshBackground ? 'bg-transparent max-md:bg-[#f4f7fb]/95 max-md:backdrop-blur-xl' : 'bg-[#f0f4f9]'} flex flex-col z-50 transition-transform duration-300 md:w-1/4 md:max-w-[320px] md:min-w-[240px] md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="h-20 flex items-center px-5 gap-3">
           {/* 桌面端装饰性汉堡 */}
           <button className="hidden md:flex w-10 h-10 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-200/50 transition">
@@ -277,7 +280,7 @@ export function Header() {
   };
 
   return (
-    <header className={`sticky top-0 z-30 h-16 ${meshCategory ? 'bg-transparent' : 'bg-[#f0f4f9]/80'} backdrop-blur-md border-b border-slate-200/60 flex items-center justify-between px-4 md:px-6 gap-3`}>
+    <header className={`sticky top-0 z-30 h-16 ${meshCategory ? 'bg-transparent max-md:bg-[#f4f7fb]/90' : 'bg-[#f0f4f9]/80'} backdrop-blur-md border-b border-slate-200/60 flex items-center justify-between px-4 md:px-6 gap-3`}>
       <div className="flex items-center gap-3 md:gap-4 shrink-0">
         {!isInternal && (
           <button onClick={() => setSidebarOpen(true)} className="md:hidden w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
@@ -1551,6 +1554,7 @@ const CATEGORY_THEME = {
 };
 
 export function AgentCard({ item, to, featured = false, className = '' }) {
+  const { siteConfig } = useStore();
   const Icon = ICON_MAP[item.icon] || Grid3X3;
   const preset = GRADIENT_PRESETS[item.iconColor] || { from: '#F8FAFC', to: '#FFFFFF' };
   const theme = CATEGORY_THEME[item.category] || null;
@@ -1576,9 +1580,10 @@ export function AgentCard({ item, to, featured = false, className = '' }) {
    * 没配过时走 CARD_MASK_OPACITY_DEFAULT（20%），只为柔化偏重的颜色，不替换渐变的色相/方向。
    * ⚠️ 深色类目（private）**不压白蒙版**：白蒙版会把深色卡提亮成灰，白字立刻掉对比度；
    *    深色卡靠 isDark 自己保证可读性，蒙版对它只会帮倒忙。
-   * ⚠️ 玻璃卡片直接用 .glass-card 的底色，不再叠渐变/蒙版（后台预览与网页卡片同一口径）。
+   * ⚠️ 玻璃卡片直接用 .glass-card 的底色（透明度由后台「卡片背景透明度」siteConfig.glassCardOpacity 控制，
+   *    backdrop-filter 模糊始终由 .glass-card 类保留），不再叠渐变/蒙版（后台预览与网页卡片同一口径）。
    */
-  const surfaceBg = glassCard ? GLASS_CARD_BG : (isDark ? headerBg : cardSurfaceCss(headerBg, item.maskOpacity));
+  const surfaceBg = glassCard ? glassCardBgCss(siteConfig.glassCardOpacity) : (isDark ? headerBg : cardSurfaceCss(headerBg, item.maskOpacity));
 
   /*
    * 2026-11-03：卡片左上角的「智能体 / 工作流」类型角标已按主人要求整体移除（网页端 + 小程序端）。

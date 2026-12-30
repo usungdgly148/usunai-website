@@ -9,7 +9,7 @@ import {
 import { Card, AdminIconPicker, TutorialSettings, renderIcon, Toggle, PrimaryButton, SecondaryButton, Modal } from '../adminUI.jsx';
 import { listCozeWorkspaces, listCozeWorkflows, getCozeWorkflowInfo, runWorkflow } from '../cozeApi.js';
 import { ASSET_CATEGORY_OPTIONS } from '../assetUtils.js';
-import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, GLASS_CARD_BG } from '../cardGradient.js';
+import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, glassCardBgCss } from '../cardGradient.js';
 
 const COLOR_OPTIONS = ['bg-blue-600', 'bg-rose-600', 'bg-emerald-600', 'bg-amber-600', 'bg-violet-600', 'bg-slate-700', 'bg-cyan-600', 'bg-teal-600'];
 
@@ -646,7 +646,7 @@ export default function AdminWorkflowEdit({ isNew: isNewProp }) {
   const { id } = useParams();
   const isNew = isNewProp || id === 'new';
   const navigate = useNavigate();
-  const { workflows, sortedCategories, updateWorkflow, addWorkflow, authProviders, refreshAllConfig } = useStore();
+  const { workflows, sortedCategories, updateWorkflow, addWorkflow, authProviders, refreshAllConfig, siteConfig } = useStore();
   useEffect(() => { refreshAllConfig(); }, [refreshAllConfig]);
   const existing = !isNew ? workflows.find(w => w.id === id) : null;
 
@@ -913,7 +913,7 @@ export default function AdminWorkflowEdit({ isNew: isNewProp }) {
             {/* 预览与线上卡片同一套算法（cardGradient.js）：旧写法的 `|| 30` 会把 0° 显示成 30°；
                 蒙版同理，`|| 30` 会让 0% 关不掉。预览已叠蒙版层，所见即卡片所得；
                 玻璃卡片同样按卡片根节点的 .glass-card 呈现。 */}
-            <div className={`h-12 rounded-lg border border-slate-200 mt-2 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? GLASS_CARD_BG : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
+            <div className={`h-12 rounded-lg border border-slate-200 mt-2 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? glassCardBgCss(siteConfig.glassCardOpacity) : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
           </Field>
           {/* 2026-10-21：「排序」输入框已按主人要求移除 —— 顺序统一由「项目管理」列表的上下箭头调整，
               这里不再暴露 sortOrder；编辑保存时仍带原值（来自 existing 展开），不会被清掉。 */}
