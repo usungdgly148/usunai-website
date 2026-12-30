@@ -83,8 +83,10 @@ export function Sidebar({ meshBackground = false } = {}) {
   //    靠底色 + 字色 + 字重 600 表达选中；描边会让胶囊多出一圈框、显得比未选中项"重"。
   // ⚠️ hover 变色只能挂在「未选中」分支：若选中态同时带 hover:text-brand-700，
   //    悬停时文字会变回深橙压在浅橙底上，对比度骤降（伪类权重高于普通 text-*）。
+  // 2026-12-30 补：首页项也接入 .sidebar-capsule（与分类胶囊同一套 Hover/Active 玻璃态 + w-2/3），
+  // 只保留它原有的字号/图标尺寸/间距，不再单独用浅橙 tonal。
   const homeItemClass = (active) =>
-    `group flex items-center gap-4 px-5 py-3.5 rounded-full text-[15px] font-medium transition-all duration-200 ease-out hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'bg-brand-50 text-brand-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/50 hover:text-brand-700'}`;
+    `group sidebar-capsule w-2/3 flex items-center gap-4 px-5 py-3.5 rounded-full text-[15px] font-medium hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'is-active font-semibold' : 'text-slate-700 hover:text-slate-800'}`;
 
   // 2026-12-30：分类胶囊状态样式迁到 index.css 的 .sidebar-capsule（Hover=轻盈玻璃浮层 / Active=高透玻璃条），
   // 那里统一承载背景、1px 高光边框、弥散投影、图标微光与 180ms ease-out 过渡；
@@ -244,12 +246,9 @@ export function Header() {
   const location = useLocation();
   const navigate = useNavigate();
   const isInternal = location.pathname.startsWith('/chat/') || location.pathname.startsWith('/workflow/');
-  // 与 App.jsx FrontLayout 同一判据：首页分类视图（?category= 非 all）时右侧内容区是 .mesh-bg，
+  // 与 App.jsx FrontLayout 同一判据：首页（含全部分类）与 AI全能设计 页是 .mesh-bg，
   // 顶栏改为同底色半透明，避免旧底色在 mesh 背景上压出一条色带。
-  const meshCategory = location.pathname === '/' && (() => {
-    const cat = new URLSearchParams(location.search).get('category') || '';
-    return cat !== '' && cat !== 'all';
-  })();
+  const meshCategory = location.pathname === '/' || location.pathname === '/image-gen';
 
   // 公告未读红点：记录最近一次查看的最新发布时间，有新公告则显示红点
   const LAST_SEEN_KEY = 'clone_ann_last_seen';

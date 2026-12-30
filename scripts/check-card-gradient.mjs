@@ -188,6 +188,10 @@ assert.ok(card.includes('glassCardBgCss(resolveItemGlassCardOpacity(item, siteCo
 assert.ok(card.includes('resolveItemGlassCardOpacity'), '网页卡片必须用 resolveItemGlassCardOpacity 解析单卡透明度');
 const appSrc = read('App.jsx');
 assert.ok(appSrc.includes("'mesh-bg'"), 'App.jsx 必须在分类视图给页面根容器挂 .mesh-bg');
+assert.ok(appSrc.includes("location.pathname === '/' || location.pathname === '/image-gen'"),
+  '整页 mesh 背景必须同时覆盖首页（含全部分类）与 AI全能设计 页');
+assert.ok(read('components.jsx').includes("location.pathname === '/' || location.pathname === '/image-gen'"),
+  '顶栏透明判据必须与 App.jsx 的 mesh 背景判据一致（首页 + AI全能设计）');
 assert.ok(!appSrc.includes("${meshBackground ? 'mesh-bg' : ''}"), '右侧内容区不应再单独绘制第二层 mesh 背景（与侧栏共用根容器背景）');
 const storeSrc = read('store.jsx');
 assert.ok(storeSrc.includes('glassCardOpacity'), 'siteConfig 必须持久化玻璃卡片背景透明度');

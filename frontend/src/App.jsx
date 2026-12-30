@@ -60,11 +60,11 @@ function FrontLayout() {
 
   const isInternal = location.pathname.startsWith('/chat/') || location.pathname.startsWith('/workflow/');
   // 2026-12-26：左侧边栏点击任一分类 → 首页 ?category=<id>，右侧内容区切为 .mesh-bg；
-  // 分类切回「全部」或回到首页（无 category）时自动恢复原背景。只改背景类，不动布局。
   // 2026-12-30：同一 mesh 背景扩展到页面根容器（覆盖原 #f0f4f9），侧栏/顶栏同步透明或共用，
   // 使整页视觉连续；.mesh-bg 使用 background-attachment: fixed 保证多层绘制在视口坐标系下对齐。
-  const categoryParam = new URLSearchParams(location.search).get('category') || '';
-  const meshBackground = location.pathname === '/' && categoryParam !== '' && categoryParam !== 'all';
+  // 2026-12-30 补：左侧边栏「首页」(/ 任意分类) 与「AI全能设计」(/image-gen) 同样要切换整页 mesh 背景，
+  // 否则选中这两项时背景仍是旧 #f0f4f9，与其它分类不一致。
+  const meshBackground = location.pathname === '/' || location.pathname === '/image-gen';
   const { computePackages, rechargeInfo, rechargeModalOpen, rechargeExpiryDate, rechargeHideExpiry, closeRechargeModal } = useStore();
 
   return (

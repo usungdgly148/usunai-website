@@ -51,22 +51,24 @@ ok('子项用 rounded-full（胶囊）', Boolean(subBody && subBody.includes('ro
 // 2) 子项不得再残留圆角矩形的 rounded-xl
 ok('子项不再使用 rounded-xl（旧圆角矩形）', Boolean(subBody && !subBody.includes('rounded-xl')));
 
-// 3a) 首页项（不属分类胶囊）：选中态仍是浅橙 tonal 胶囊（2026-11-18 主人要求，从实心橙降级）
+// 3a) 首页项（2026-12-30 补齐：与分类胶囊共用 .sidebar-capsule 玻璃态，不再用旧的浅橙 tonal）
 const activeBranch = (body) => {
   const m = /\$\{active \?\s*([^:]*?)\s*:\s*/.exec(body || '');
   return m ? m[1] : '';
 };
 const homeActive = activeBranch(homeBody);
 const subActive = activeBranch(subBody);
-ok('首页选中态用浅橙底 bg-brand-50', homeActive.includes('bg-brand-50'), homeActive.trim());
-ok('首页选中态文字/图标为 brand-700 深橙', homeActive.includes('text-brand-700'));
-// 选中态**不画描边**（2026-11-18 主人二次指定：胶囊只要底色 + 字色 + 字重，不要框）
+ok('首页项使用 .sidebar-capsule 玻璃胶囊', homeBody.includes('sidebar-capsule'), homeBody.trim());
+ok('首页项选中态用 is-active 语义类，不再残留 bg-brand-50 旧选中底',
+  homeActive.includes('is-active') && !homeActive.includes('bg-brand-50'), homeActive.trim());
+ok('首页项选中态字重加粗（font-semibold）', homeActive.includes('font-semibold'));
+ok('首页项不再用旧橙色字 text-brand-700', !homeActive.includes('text-brand-700') && !homeBody.includes('hover:text-brand-700'));
+ok('首页项宽度缩至约 2/3（w-2/3）', /\bw-2\/3\b/.test(homeBody), homeBody.trim());
 ok('首页选中态无描边环（ring-*）', !/\bring-/.test(homeActive), homeActive.trim());
 ok('首页选中态不用 border', !homeActive.includes('border-'));
 // 实心橙 + 白字是已否决的旧方案，不许回归
 ok('首页选中态不再用实心橙 bg-brand-600', !homeActive.includes('bg-brand-600'));
 ok('首页选中态不再用白字 text-white', !homeActive.includes('text-white'));
-// 选中分支若带 hover:text-brand-700，悬停时深橙字压在深橙底上等于消失
 ok('首页选中分支内无 hover 文字色（防悬停对比度塌陷）', !homeActive.includes('hover:text-'));
 
 // 3b) 分类胶囊（2026-12-30 主人指定）：Hover=轻盈玻璃浮层 / Active=高透玻璃条，样式在 index.css 的 .sidebar-capsule
