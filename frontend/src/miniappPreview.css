@@ -2,7 +2,7 @@
  * 自动生成，请勿手改 —— 源文件是 miniapp/src/app.scss（真机那份）。
  * 生成器：frontend/scripts/gen-miniapp-preview-style.mjs
  * 作用：后台「小程序设计」画布直接复用真机样式，保证画布 = 真机的构造性一致。
- * 本次：767 条规则 / 14 条图标 / 2 组 keyframes（跳过 2 个 @media，画布不渲染那两个页面）
+ * 本次：769 条规则 / 14 条图标 / 2 组 keyframes（跳过 2 个 @media，画布不渲染那两个页面）
  * ========================================================================== */
 .miniapp-stage .mini-tab-icon { width: 22px; height: 22px; background-repeat: no-repeat; background-position: center; background-size: contain; }
 .miniapp-stage .mini-tab-icon-home { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAACXBIWXMAACxLAAAsSwGlPZapAAAEQElEQVR42u1dTWgTQRgdUVEERQUvioqgHkQQFNQKojd/DooHBRFE8eBRBUXwknrQJtkUidZsUi0BPYib2W1pRRQLRShYtRUvFkFPHhT1oChYBWv9vtb+YNvsbjOzze6+Bx/ksDuz33uTb/ZldyZCAAAAAAAAAAAAAAAQElxusFZzgImAkc47Nam8/Sqdtwc4hj47NWAmAKRM+0jatPuGyR8J0/5lmPIEGNIEy7Jmpk2ZHEf8eCEKhNlgTCHqb1iLidh2V/JHRWjnc8CcAmQanbVE6mvP5A/PC6Z8a+Ts9WCwonov99Jo/uqX/DHxnc4/ACZ9YmBgYAbd2VwgAvsrIH84+rktbhPMekCiWJxLpN1SQPx/84K0EoXWeWC4XL2/3ryciOrxVuPt36m8PDcY9NmjCD3cB5ieAMlCaRuVig8eifyWytn7Rs7NyV00X3zxODl/NszSTjDuxVxNHG8M01o3wYS9Jp2XvR5vU2HafJmr0bLzsC53b9Fk7WWztxfQMa0+/EJ8TRsbJSLrkR+yEomOWRpEfXypyVoCczUZQXn5M5m3j/sva6XDNKf8gGmrwFzRse+TOXvrlPsq2BtJwHcwbaPm6rxXc0XHvkgWrBUVC36tZSmVmS6Pgv/h8hU50+bXXNGovaPSNGWz9+eQoMVYmrZ601pGI+uZ1xFIo7VWY/k75dm05eVLo0GujK250nZNcTFtKsyVxm9CdE2banOlC5E0bbrMVRUNluo1bUGYK30lKeSmLUhzpS2HMJq26TJX2kQIk2mbbnOlb3L2Z9ro2LuB51VN5ip2ps2vuUqbzn4R2lcg7d1VZdqq2VxF3rRRDTd8vIXw4EqxeWFUfkzkXDgnH/OdofQC6Kt1yIe5yrDBEZF8fGpnvPLAnCmshbLNA/F9FEdFxME5eivDsk1l+el2M1dGobRFxAScK+fsUoa6gxHAtJ/zbamIGThnzr0aBDgpYgrOHQJAAAgAASAABIAAEAACQAAIAAFCKwA/YaPnDCk3i19JcNvcB/cFAcb34egifgJyHAgwBplc86agyB8O7hMC/AO/IxS0ACreS4qMAOUS0RaarxsCQAAIEBEBZC9PmFOJsm8zQAD9iYT1uiEABIAAEAACQAAIAAEgAASAABAAAkAACAABIECsBbA7y/y0ezquAtCauTNllq92qhRAlumoo9LFymEUYHCROu0dUW7TJ6FwdWStywOOpkp2pA2bALza330xt0wo3Uch8CdWIY86094gVO4JQYo+BbFeQz4RQvluIs6OwQ0qQLD71gy50nYh9CzdvwiSXUd/Qgid29OY8ipInnT0ZwPZvoZusY7RXcQnkD5yp/Yx8EXqg5veDf15QpeivxoJW/TzZEvEn03dbJkvxDRvcmQ0Wqum+v7O2DBypT3pgnOw3nQ2q2iPg9viNrltJddIuXLOAgAAAAAAAAAAAAAAn/gLqFo/Lp8+vjkAAAAASUVORK5CYII="); }
@@ -142,6 +142,10 @@
 .miniapp-stage .mini-asset-panel { min-height: 210px; padding: 2px 0; }
 .miniapp-stage .mini-asset-panel .card { margin: 0; border: 0; border-bottom: 0.5px solid var(--mini-line-faint); border-radius: 0; box-shadow: none; }
 .miniapp-stage .mini-home-page, .miniapp-stage .mini-profile-page, .miniapp-stage .mini-assets-page { padding: 12px 14px 89px; background: linear-gradient(180deg, var(--mini-page-grad-1) 0, var(--mini-page-grad-2) 100%); }
+.miniapp-stage .mini-home-page.mini-category-page { background-color: #f4f7fb; background-image: radial-gradient(circle at 12% 18%, rgba(168, 208, 255, .55), transparent 45%),
+    radial-gradient(circle at 48% 72%, rgba(255, 198, 178, .50), transparent 48%),
+    radial-gradient(circle at 85% 25%, rgba(196, 235, 255, .48), transparent 45%),
+    radial-gradient(circle at 22% 88%, rgba(214, 196, 255, .42), transparent 42%); background-repeat: no-repeat; background-attachment: fixed; }
 .miniapp-stage .mini-home-topbar, .miniapp-stage .mini-page-topbar { display: flex; align-items: center; justify-content: space-between; }
 .miniapp-stage .mini-home-topbar { min-height: 37px; }
 .miniapp-stage .mini-home-brand { gap: 7px; margin: 0; }
@@ -182,7 +186,8 @@
 .miniapp-stage .mini-shortcut-icon { width: 28px; height: 28px; border-radius: 9px; background: linear-gradient(135deg, var(--mini-primary-soft), var(--mini-primary-pale)); font-size: 13.5px; }
 .miniapp-stage .mini-shortcut-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .miniapp-stage .mini-content-grid { gap: 9px; }
-.miniapp-stage .mini-content-grid .mini-content-card { display: flex; min-width: 0; min-height: 0; flex-direction: column; margin-bottom: 0; padding: 10px; overflow: hidden; border: 0.5px solid rgba(16, 31, 56, .08); border-radius: 12px; background: var(--mini-surface); box-shadow: 0 4px 10px rgba(47, 78, 135, .06); }
+.miniapp-stage .mini-content-grid .mini-content-card { display: flex; min-width: 0; min-height: 0; flex-direction: column; margin-bottom: 0; padding: 10px; overflow: hidden; border: 1px solid #e2e8f0; border-radius: 12px; background: var(--mini-surface); box-shadow: 0 4px 10px rgba(47, 78, 135, .06); }
+.miniapp-stage .mini-content-grid .mini-content-card--glass { border: 1px solid rgba(255, 255, 255, .65); box-shadow: 0 5px 14px rgba(15, 23, 42, .05); -webkit-backdrop-filter: blur(11px) saturate(125%); backdrop-filter: blur(11px) saturate(125%); }
 .miniapp-stage .mini-content-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 4px; }
 .miniapp-stage .mini-content-card-tile { display: flex; width: 28px; height: 28px; flex-shrink: 0; align-items: center; justify-content: center; overflow: hidden; border-radius: 8px; background: rgba(255, 255, 255, .65); box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, .7); }
 .miniapp-stage .mini-content-card-tile-img { width: 100%; height: 100%; }
