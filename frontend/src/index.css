@@ -197,8 +197,8 @@ body {
 }
 
 /* 左侧边栏「分类胶囊」状态样式（2026-12-30）：
-   - Hover：轻盈的玻璃浮层，30% 乳白玻璃底 + 1px 亮边 + 图标淡紫微光，保持深灰字色；
-   - Active：60% 乳白玻璃条，四周 1px 细高光（顶部更亮）+ 极轻弥散投影 + 图标微光，深石板蓝灰字；
+   - Hover：轻盈的玻璃浮层，15% 乳白玻璃底 + 1px 亮边 + 图标淡紫微光，保持深灰字色；
+   - Active：40% 乳白玻璃条，四周 1px 细高光（顶部更亮）+ 极轻弥散投影 + 图标微光，深石板蓝灰字；
    - 背景/阴影/边框 180ms ease-out 过渡，避免状态切换瞬间跳变。
    默认态不设底色/边框（border: 1px solid transparent 只占位，不改变胶囊尺寸）。 */
 .sidebar-capsule {
@@ -206,7 +206,7 @@ body {
   transition: background-color 180ms ease-out, border-color 180ms ease-out, box-shadow 180ms ease-out, color 180ms ease-out, transform 200ms ease-out;
 }
 .sidebar-capsule:not(.is-active):hover {
-  background-color: rgba(255, 255, 255, 0.30);
+  background-color: rgba(255, 255, 255, 0.15);
   border-color: rgba(255, 255, 255, 0.72);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(15, 23, 42, 0.03);
   backdrop-filter: blur(8px) saturate(120%);
@@ -216,7 +216,7 @@ body {
   filter: drop-shadow(0 0 5px rgba(167, 139, 250, 0.45));
 }
 .sidebar-capsule.is-active {
-  background-color: rgba(255, 255, 255, 0.60);
+  background-color: rgba(255, 255, 255, 0.40);
   border-color: rgba(255, 255, 255, 0.9);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.55), 0 4px 14px rgba(15, 23, 42, 0.08);
   backdrop-filter: blur(14px) saturate(140%);
