@@ -9,7 +9,7 @@ import OpeningEditor from '../components/OpeningEditor.jsx';
 import { OfficialMarkdown } from '../officialMarkdown.jsx';
 import { listKnowledgeBases } from '../knowledgeApi.js';
 import { ASSET_CATEGORY_OPTIONS } from '../assetUtils.js';
-import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, glassCardBgCss } from '../cardGradient.js';
+import { cardSurfaceCss, gradientCss, resolveMaskOpacity, CARD_STYLES, resolveCardStyle, isGlassCard, glassCardBgCss, GLASS_CARD_OPACITY_DEFAULT, GLASS_CARD_OPACITY_MIN, GLASS_CARD_OPACITY_MAX, resolveGlassCardOpacity, resolveItemGlassCardOpacity } from '../cardGradient.js';
 
 const COLOR_OPTIONS = ['bg-blue-600', 'bg-rose-600', 'bg-emerald-600', 'bg-amber-600', 'bg-violet-600', 'bg-slate-700', 'bg-cyan-600', 'bg-teal-600'];
 
@@ -43,6 +43,8 @@ const blankForm = {
   maskOpacity: 20,
   // 卡片样式快捷选择：default = 默认渐变；glass = 玻璃卡片（.glass-card）
   cardStyle: 'default',
+  // 玻璃卡片背景透明度（白色不透明度 %，10–90）：未单独配置时回落 siteConfig.glassCardOpacity
+  glassCardOpacity: GLASS_CARD_OPACITY_DEFAULT,
 };
 
 const GRADIENT_PRESETS = {
@@ -97,10 +99,15 @@ export default function AdminAgentEdit({ isNew: isNewProp }) {
       const defaults = gradientDefaults(existing.iconColor || 'bg-blue-600');
       // 输入框不预填占位（避免主人误以为是真实 Token 内容）——一律空，让主人重新填或保持黑点占位
       const initApiKey = (existing.apiKey === '***' || existing.apiKey === TOKEN_MASK || !existing.apiKey) ? '' : existing.apiKey;
-      return { ...blankForm, ...defaults, ...existing, apiKey: initApiKey, authProviderId: existing.authProviderId || '' };
+      return {
+        ...blankForm, ...defaults, ...existing,
+        apiKey: initApiKey,
+        authProviderId: existing.authProviderId || '',
+        glassCardOpacity: resolveItemGlassCardOpacity(existing, siteConfig.glassCardOpacity),
+      };
     }
     const firstValid = sortedCategories.find(c => c.id !== 'all' && c.published !== false);
-    return { ...blankForm, category: firstValid?.id || '' };
+    return { ...blankForm, category: firstValid?.id || '', glassCardOpacity: resolveGlassCardOpacity(siteConfig.glassCardOpacity) };
   });
   // 标记：服务端是否已持有 Token（编辑页打开时从后端拉真实状态覆盖 store 的脱敏占位推断）
   const [serverHasToken, setServerHasToken] = useState(false);
@@ -524,7 +531,7 @@ export default function AdminAgentEdit({ isNew: isNewProp }) {
               ))}
             </div>
           </Field>
-          <Field label="卡片样式快捷选择" hint="选择「玻璃卡片」后，前台卡片应用毛玻璃样式（此时渐变与蒙版不生效）">
+          <Field label="卡片背景设置" hint="选择「玻璃卡片」后，前台卡片应用毛玻璃样式，下方仅显示当前样式相关的配置">
             <div className="grid grid-cols-2 gap-2">
               {CARD_STYLES.map(s => {
                 const active = resolveCardStyle(form) === s.value;
@@ -538,56 +545,70 @@ export default function AdminAgentEdit({ isNew: isNewProp }) {
               })}
             </div>
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="卡片渐变起始色" hint="建议与图标颜色同色系">
-              <div className="flex items-center gap-2">
-                <input type="color" value={form.gradientFrom} onChange={e => set({ gradientFrom: e.target.value })} className="w-10 h-9 p-0 border border-slate-200 rounded-lg cursor-pointer" />
-                <input value={form.gradientFrom} onChange={e => set({ gradientFrom: e.target.value })} className={inputCls} />
+          {isGlassCard(form) ? (
+            <Field label="卡片背景透明度" hint="10–90%，值越小越通透，默认 68%">
+              <div className="flex items-center gap-3">
+                <input type="range" min={GLASS_CARD_OPACITY_MIN} max={GLASS_CARD_OPACITY_MAX} value={resolveGlassCardOpacity(form.glassCardOpacity)} onChange={e => set({ glassCardOpacity: Number(e.target.value) })} className="flex-1 accent-blue-600" />
+                <div className="flex items-center gap-1">
+                  <input type="number" min={GLASS_CARD_OPACITY_MIN} max={GLASS_CARD_OPACITY_MAX} value={resolveGlassCardOpacity(form.glassCardOpacity)} onChange={e => set({ glassCardOpacity: Math.max(GLASS_CARD_OPACITY_MIN, Math.min(GLASS_CARD_OPACITY_MAX, Number(e.target.value) || 0)) })} className={`${inputCls} w-16 text-center`} />
+                  <span className="text-slate-400 text-xs">%</span>
+                </div>
               </div>
             </Field>
-            <Field label="卡片渐变结束色" hint="通常为白色或更浅色">
-              <div className="flex items-center gap-2">
-                <input type="color" value={form.gradientTo} onChange={e => set({ gradientTo: e.target.value })} className="w-10 h-9 p-0 border border-slate-200 rounded-lg cursor-pointer" />
-                <input value={form.gradientTo} onChange={e => set({ gradientTo: e.target.value })} className={inputCls} />
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="卡片渐变起始色" hint="建议与图标颜色同色系">
+                  <div className="flex items-center gap-2">
+                    <input type="color" value={form.gradientFrom} onChange={e => set({ gradientFrom: e.target.value })} className="w-10 h-9 p-0 border border-slate-200 rounded-lg cursor-pointer" />
+                    <input value={form.gradientFrom} onChange={e => set({ gradientFrom: e.target.value })} className={inputCls} />
+                  </div>
+                </Field>
+                <Field label="卡片渐变结束色" hint="通常为白色或更浅色">
+                  <div className="flex items-center gap-2">
+                    <input type="color" value={form.gradientTo} onChange={e => set({ gradientTo: e.target.value })} className="w-10 h-9 p-0 border border-slate-200 rounded-lg cursor-pointer" />
+                    <input value={form.gradientTo} onChange={e => set({ gradientTo: e.target.value })} className={inputCls} />
+                  </div>
+                </Field>
               </div>
-            </Field>
-          </div>
-          <Field label="卡片渐变角度" hint="0–360°，决定渐变倾斜方向，默认 30°">
-            <div className="flex items-center gap-3">
-              <input type="range" min="0" max="360" value={form.gradientAngle} onChange={e => set({ gradientAngle: Number(e.target.value) })} className="flex-1 accent-blue-600" />
-              <div className="flex items-center gap-1">
-                <input type="number" min="0" max="360" value={form.gradientAngle} onChange={e => set({ gradientAngle: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })} className={`${inputCls} w-16 text-center`} />
-                <span className="text-slate-400 text-xs">°</span>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {[0, 30, 45, 90, 135, 180].map(a => (
-                <button type="button" key={a} onClick={() => set({ gradientAngle: a })}
-                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${Number(form.gradientAngle) === a ? 'border-blue-500 bg-blue-50 text-blue-600 font-medium' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{a}°</button>
-              ))}
-            </div>
-          </Field>
-          <Field label="卡片蒙版透明度" hint="叠在渐变上的一层白色蒙版，值越大颜色越淡（0 = 不蒙版，100 = 全白）">
-            <div className="flex items-center gap-3">
-              <input type="range" min="0" max="100" value={resolveMaskOpacity(form.maskOpacity)} onChange={e => set({ maskOpacity: Number(e.target.value) })} className="flex-1 accent-blue-600" />
-              <div className="flex items-center gap-1">
-                <input type="number" min="0" max="100" value={resolveMaskOpacity(form.maskOpacity)} onChange={e => set({ maskOpacity: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} className={`${inputCls} w-16 text-center`} />
-                <span className="text-slate-400 text-xs">%</span>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {[0, 20, 30, 50, 70].map(o => (
-                <button type="button" key={o} onClick={() => set({ maskOpacity: o })}
-                  className={`px-2.5 py-1 rounded-lg text-xs border transition ${resolveMaskOpacity(form.maskOpacity) === o ? 'border-blue-500 bg-blue-50 text-blue-600 font-medium' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{o}%</button>
-              ))}
-            </div>
-          </Field>
+              <Field label="卡片渐变角度" hint="0–360°，决定渐变倾斜方向，默认 30°">
+                <div className="flex items-center gap-3">
+                  <input type="range" min="0" max="360" value={form.gradientAngle} onChange={e => set({ gradientAngle: Number(e.target.value) })} className="flex-1 accent-blue-600" />
+                  <div className="flex items-center gap-1">
+                    <input type="number" min="0" max="360" value={form.gradientAngle} onChange={e => set({ gradientAngle: Math.max(0, Math.min(360, Number(e.target.value) || 0)) })} className={`${inputCls} w-16 text-center`} />
+                    <span className="text-slate-400 text-xs">°</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[0, 30, 45, 90, 135, 180].map(a => (
+                    <button type="button" key={a} onClick={() => set({ gradientAngle: a })}
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition ${Number(form.gradientAngle) === a ? 'border-blue-500 bg-blue-50 text-blue-600 font-medium' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{a}°</button>
+                  ))}
+                </div>
+              </Field>
+              <Field label="卡片蒙版透明度" hint="叠在渐变上的一层白色蒙版，值越大颜色越淡（0 = 不蒙版，100 = 全白）">
+                <div className="flex items-center gap-3">
+                  <input type="range" min="0" max="100" value={resolveMaskOpacity(form.maskOpacity)} onChange={e => set({ maskOpacity: Number(e.target.value) })} className="flex-1 accent-blue-600" />
+                  <div className="flex items-center gap-1">
+                    <input type="number" min="0" max="100" value={resolveMaskOpacity(form.maskOpacity)} onChange={e => set({ maskOpacity: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} className={`${inputCls} w-16 text-center`} />
+                    <span className="text-slate-400 text-xs">%</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[0, 20, 30, 50, 70].map(o => (
+                    <button type="button" key={o} onClick={() => set({ maskOpacity: o })}
+                      className={`px-2.5 py-1 rounded-lg text-xs border transition ${resolveMaskOpacity(form.maskOpacity) === o ? 'border-blue-500 bg-blue-50 text-blue-600 font-medium' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>{o}%</button>
+                  ))}
+                </div>
+              </Field>
+            </>
+          )}
           <div>
             <div className="text-xs text-slate-400 mb-1.5">卡片预览</div>
             {/* 预览必须与线上卡片同一套算法（cardGradient.js），否则管理员看到的是假象：
                 旧写法用 `… || 30` 取角度，会把 0° 显示成 30°；蒙版同理，`|| 30` 会让 0% 关不掉。
                 预览已叠上蒙版层，所见即卡片所得；玻璃卡片同样按卡片根节点的 .glass-card 呈现。 */}
-            <div className={`h-12 rounded-lg border border-slate-200 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? glassCardBgCss(siteConfig.glassCardOpacity) : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
+            <div className={`h-12 rounded-lg border border-slate-200 ${isGlassCard(form) ? 'glass-card' : ''}`} style={{ background: isGlassCard(form) ? glassCardBgCss(resolveGlassCardOpacity(form.glassCardOpacity)) : cardSurfaceCss(gradientCss(form, form.gradientFrom, form.gradientTo), form.maskOpacity) }} />
           </div>
           {/* 2026-10-21：「排序权重」输入框已按主人要求移除 —— 顺序统一由「项目管理」列表的上下箭头调整，
               这里不再暴露 sortOrder；编辑保存时 storeForm 仍带原值（来自 existing 展开），不会被清掉。 */}

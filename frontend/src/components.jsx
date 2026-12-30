@@ -13,7 +13,7 @@ import {
 import QRCode from 'qrcode';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { cardSurfaceCss, gradientCss, hasCustomGradient, isGlassCard, glassCardBgCss } from './cardGradient.js';
+import { cardSurfaceCss, gradientCss, hasCustomGradient, isGlassCard, glassCardBgCss, resolveItemGlassCardOpacity } from './cardGradient.js';
 
 const ICON_MAP = {
   Home, FileText, Video, BookOpen, Radio, Image, Clapperboard, MessageCircle, Search, Briefcase, ShoppingBag,
@@ -1583,7 +1583,9 @@ export function AgentCard({ item, to, featured = false, className = '' }) {
    * ⚠️ 玻璃卡片直接用 .glass-card 的底色（透明度由后台「卡片背景透明度」siteConfig.glassCardOpacity 控制，
    *    backdrop-filter 模糊始终由 .glass-card 类保留），不再叠渐变/蒙版（后台预览与网页卡片同一口径）。
    */
-  const surfaceBg = glassCard ? glassCardBgCss(siteConfig.glassCardOpacity) : (isDark ? headerBg : cardSurfaceCss(headerBg, item.maskOpacity));
+  const surfaceBg = glassCard
+    ? glassCardBgCss(resolveItemGlassCardOpacity(item, siteConfig.glassCardOpacity))
+    : (isDark ? headerBg : cardSurfaceCss(headerBg, item.maskOpacity));
 
   /*
    * 2026-11-03：卡片左上角的「智能体 / 工作流」类型角标已按主人要求整体移除（网页端 + 小程序端）。

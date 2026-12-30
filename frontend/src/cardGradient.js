@@ -147,4 +147,10 @@ export function glassCardBgCss(opacity) {
   const o = resolveGlassCardOpacity(opacity);
   return 'rgba(255,255,255,' + String(o / 100) + ')';
 }
+/** 单张卡片自己的透明度优先；没配过则回落到后台全局默认（siteConfig.glassCardOpacity）。 */
+export function resolveItemGlassCardOpacity(item, fallbackOpacity) {
+  const raw = item && item.glassCardOpacity;
+  const hasOwn = raw !== undefined && raw !== null && raw !== '';
+  return resolveGlassCardOpacity(hasOwn ? raw : fallbackOpacity);
+}
 export const GLASS_CARD_BG = glassCardBgCss(GLASS_CARD_OPACITY_DEFAULT);

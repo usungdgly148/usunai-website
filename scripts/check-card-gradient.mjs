@@ -19,6 +19,7 @@ import {
   maskOverlayCss,
   resolveCardStyle,
   resolveGlassCardOpacity,
+  resolveItemGlassCardOpacity,
   resolveGradientAngle,
   resolveMaskOpacity,
 } from '../frontend/src/cardGradient.js';
@@ -130,6 +131,11 @@ assert.equal(resolveGlassCardOpacity(100), GLASS_CARD_OPACITY_MAX, '高于上限
 assert.ok(GLASS_CARD_OPACITY_MIN > 0 && GLASS_CARD_OPACITY_MAX < 100, '透明度区间必须保持毛玻璃半透明');
 assert.equal(glassCardBgCss(68), 'rgba(255,255,255,0.68)');
 assert.equal(glassCardBgCss(50), 'rgba(255,255,255,0.5)');
+// 单卡透明度：卡片自己配过就用自己的，没配过回落全局 siteConfig.glassCardOpacity
+assert.equal(resolveItemGlassCardOpacity({ glassCardOpacity: 35 }, 68), 35, '单卡配置的透明度必须生效');
+assert.equal(resolveItemGlassCardOpacity({}, 55), 55, '单卡没配置时回落全局透明度');
+assert.equal(resolveItemGlassCardOpacity({ glassCardOpacity: '' }, 55), 55, '空串视为未配置');
+assert.equal(resolveItemGlassCardOpacity({ glassCardOpacity: 0 }, 55), GLASS_CARD_OPACITY_MIN, '单卡越界值同样夹紧');
 
 const indexCss = fs.readFileSync(path.join(FRONTEND_SRC, 'index.css'), 'utf8');
 assert.ok(/\.glass-card\s*\{[^}]*background:\s*rgba\(255,\s*255,\s*255,\s*0\.68\)/.test(indexCss),
@@ -163,12 +169,23 @@ for (const rel of ['pages/AdminAgentEdit.jsx', 'pages/AdminWorkflowEdit.jsx']) {
   // 2026-12-26：基础信息必须有「卡片样式快捷选择」（CARD_STYLES 唯一真源），预览同步玻璃样式
   assert.ok(src.includes('CARD_STYLES'), `${rel} 必须有「卡片样式快捷选择」`);
   assert.ok(src.includes('isGlassCard(form)'), `${rel} 的卡片预览必须反映玻璃卡片选择`);
+  // 2026-12-30：选玻璃卡片时必须显示「卡片背景透明度」滑块+数字输入，并隐藏渐变/蒙版等无关配置
+  assert.ok(src.includes('卡片背景透明度'), `${rel} 选择玻璃卡片后必须显示「卡片背景透明度」配置项`);
+  assert.ok(src.includes('GLASS_CARD_OPACITY_MIN') && src.includes('GLASS_CARD_OPACITY_MAX'),
+    `${rel} 的透明度配置项必须走 cardGradient.js 的取值范围常量`);
+  assert.ok(src.includes('resolveGlassCardOpacity(form.glassCardOpacity)'),
+    `${rel} 的透明度滑块/数字/预览必须共用同一取值（数值同步）`);
+  assert.ok(src.includes('glassCardBgCss(resolveGlassCardOpacity(form.glassCardOpacity))'),
+    `${rel} 的玻璃卡片预览必须按当前透明度实时渲染`);
+  assert.ok(src.includes('isGlassCard(form) ? ('), `${rel} 必须按当前样式条件渲染（玻璃卡片下隐藏渐变/蒙版等无关配置）`);
 }
 
 // 卡片根节点：玻璃卡片走 .glass-card，且深色类目在玻璃卡片下强制浅色文字
 assert.ok(card.includes('isGlassCard(item)'), '网页卡片必须读取 item.cardStyle（唯一实现 isGlassCard）');
 assert.ok(card.includes("'glass-card'"), '网页卡片必须给玻璃卡片挂 .glass-card 类');
-assert.ok(card.includes('glassCardBgCss(siteConfig.glassCardOpacity)'), '网页玻璃卡片底色必须读取后台配置的透明度');
+assert.ok(card.includes('glassCardBgCss(resolveItemGlassCardOpacity(item, siteConfig.glassCardOpacity))'),
+  '网页玻璃卡片底色必须读取单卡透明度并回落后台全局配置');
+assert.ok(card.includes('resolveItemGlassCardOpacity'), '网页卡片必须用 resolveItemGlassCardOpacity 解析单卡透明度');
 const appSrc = read('App.jsx');
 assert.ok(appSrc.includes("'mesh-bg'"), 'App.jsx 必须在分类视图给页面根容器挂 .mesh-bg');
 assert.ok(!appSrc.includes("${meshBackground ? 'mesh-bg' : ''}"), '右侧内容区不应再单独绘制第二层 mesh 背景（与侧栏共用根容器背景）');
