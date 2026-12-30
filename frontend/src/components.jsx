@@ -326,13 +326,14 @@ export function Header() {
             />
           )}
         </div>
+        {/* 2026-12-30：仅 hover 时呈现胶囊态（复用侧栏分类胶囊的 .sidebar-capsule Hover 玻璃浮层）；
+            默认/移出即透明无边框，不显示胶囊底与轮廓；文字保持品牌橙，钻石图标已移除。 */}
         <button
           onClick={() => openRechargeModal()}
           title="算力充值"
           aria-label="算力充值"
-          className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full border border-brand-200 bg-brand-50 text-brand-700 hover:bg-brand-100 hover:border-brand-300 text-sm font-medium shadow-none hover:shadow-sm transition-colors shrink-0"
+          className="sidebar-capsule inline-flex items-center h-9 px-3.5 rounded-full bg-transparent text-brand-700 text-sm font-medium shrink-0"
         >
-          <span className="text-base leading-none" aria-hidden="true">💎</span>
           <span>算力充值</span>
         </button>
         {user ? (

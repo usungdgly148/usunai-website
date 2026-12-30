@@ -108,6 +108,18 @@ ok('components.jsx 内不存在竖线配色（before:bg-brand-600）', !src.incl
 ok('侧边栏类名里不再残留 relative（仅为竖线服务的定位）',
   Boolean(homeBody && subBody && !homeBody.includes('relative') && !subBody.includes('relative')));
 
+// 6) 顶栏「算力充值」按钮（2026-12-30）：仅 hover 呈现玻璃胶囊（复用 .sidebar-capsule），默认无底无框，无钻石图标
+const rechargeBtn = (() => {
+  const i = src.indexOf('title="算力充值"');
+  if (i < 0) return '';
+  const end = src.indexOf('</button>', i);
+  return end > i ? src.slice(i, end + 9) : src.slice(i, i + 500);
+})();
+ok('算力充值按钮存在', Boolean(rechargeBtn), rechargeBtn.slice(0, 120));
+ok('算力充值按钮复用 .sidebar-capsule（仅 hover 玻璃胶囊，默认无胶囊背景/描边）',
+  rechargeBtn.includes('sidebar-capsule') && !/bg-brand-50|border-brand-|hover:bg-brand/.test(rechargeBtn), rechargeBtn.replace(/\s+/g, ' ').slice(0, 260));
+ok('算力充值按钮已移除钻石图标', !rechargeBtn.includes('💎') && rechargeBtn.includes('算力充值'));
+
 console.log(`\n===== ${pass} 通过 / ${fails.length} 失败 =====`);
 if (fails.length) {
   console.error('\n失败项：\n' + fails.map((f) => ' - ' + f).join('\n'));
