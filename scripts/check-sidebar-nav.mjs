@@ -85,10 +85,11 @@ ok('分类胶囊默认态无底色/阴影（布局与默认态不变）',
   Boolean(capsuleBlock) && !/background(-color)?\s*:/.test(capsuleBlock) && !/box-shadow\s*:/.test(capsuleBlock), capsuleBlock.trim());
 ok('分类胶囊状态过渡为 180ms ease-out（背景+阴影）',
   /transition:[^;]*background-color\s+180ms\s+ease-out/.test(capsuleBlock) && /box-shadow\s+180ms\s+ease-out/.test(capsuleBlock));
-ok('Hover 态为极浅半透明乳白玻璃底', /background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.3[0-9]\)/.test(hoverBlock), hoverBlock.match(/background-color:[^;]*/)?.[0] || '');
+ok('Hover 态为 30% 半透明乳白玻璃底', /background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.30?\)/.test(hoverBlock), hoverBlock.match(/background-color:[^;]*/)?.[0] || '');
 ok('Hover 态有 1px 亮边 + 柔和阴影', /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.[67]/.test(hoverBlock) && /box-shadow:/.test(hoverBlock));
 ok('Hover 态图标带淡紫微光', /\.sidebar-capsule:not\(\.is-active\):hover svg\s*\{[^}]*drop-shadow\([^)]*167,\s*139,\s*250/.test(css));
-ok('Active 态为约 85% 乳白玻璃', /background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.85\)/.test(activeBlock), activeBlock.match(/background-color:[^;]*/)?.[0] || '');
+ok('Active 态为 60% 乳白玻璃', /background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.60?\)/.test(activeBlock), activeBlock.match(/background-color:[^;]*/)?.[0] || '');
+ok('分类胶囊宽度缩至约 2/3（w-2/3）', /\bw-2\/3\b/.test(subBody), subBody.trim());
 ok('Active 态四周 1px 细高光且顶部略亮', /inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.9/.test(activeBlock) && /inset 0 0 0 1px rgba\(255,\s*255,\s*255/.test(activeBlock));
 ok('Active 态有极轻弥散投影', /0 4px 14px rgba\(15,\s*23,\s*42,\s*0\.08\)/.test(activeBlock));
 ok('Active 态文字为深石板蓝灰 #0F172A', /color:\s*#0F172A/i.test(activeBlock));

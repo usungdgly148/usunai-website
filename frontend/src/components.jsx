@@ -89,8 +89,9 @@ export function Sidebar({ meshBackground = false } = {}) {
   // 2026-12-30：分类胶囊状态样式迁到 index.css 的 .sidebar-capsule（Hover=轻盈玻璃浮层 / Active=高透玻璃条），
   // 那里统一承载背景、1px 高光边框、弥散投影、图标微光与 180ms ease-out 过渡；
   // 这里只保留布局、字号与状态语义类（is-active），不改尺寸/点击区域。
+  // w-2/3：整体长度缩至容器约 2/3，只收右侧多余留白；左侧 px-5/图标/间距保持原样。
   const subItemClass = (active) =>
-    `group sidebar-capsule flex items-center gap-3 px-5 py-2.5 rounded-full text-[14px] font-medium hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'is-active font-semibold' : 'text-slate-600 hover:text-slate-800'}`;
+    `group sidebar-capsule w-2/3 flex items-center gap-3 px-5 py-2.5 rounded-full text-[14px] font-medium hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'is-active font-semibold' : 'text-slate-600 hover:text-slate-800'}`;
 
   return (
     <>
