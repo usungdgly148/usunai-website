@@ -43,6 +43,7 @@ const MAX_RECORD_SCAN = 5000;
 const AGENT_PUBLIC_FIELDS = [
   'id', 'kind', 'name', 'description', 'category', 'avatar', 'icon', 'iconColor',
   'desc', 'cardGradient', 'cardBg', 'gradientFrom', 'gradientTo', 'gradientAngle', 'maskOpacity',
+  'cardStyle', 'glassCardOpacity',
   'tags', 'tutorialImage', 'tutorialUrl', 'tutorialTitle',
   'published', 'sortOrder', 'views', 'uses', 'works', 'rating', 'vip', 'featured',
   'priceType', 'priceRate', 'opening', 'suggestedQuestions', 'assetCategory',
@@ -51,6 +52,7 @@ const AGENT_PUBLIC_FIELDS = [
 const WORKFLOW_PUBLIC_FIELDS = [
   'id', 'kind', 'name', 'description', 'category', 'avatar', 'icon', 'iconColor',
   'desc', 'cardGradient', 'cardBg', 'gradientFrom', 'gradientTo', 'gradientAngle', 'maskOpacity',
+  'cardStyle', 'glassCardOpacity',
   'tags', 'tutorialImage', 'tutorialUrl', 'tutorialTitle',
   'published', 'sortOrder', 'views', 'uses', 'works', 'rating', 'vip', 'featured',
   'priceType', 'priceRate', 'resultKind', 'formFields', 'outputFields', 'assetCategory',
@@ -131,20 +133,32 @@ function bySortOrder(a, b) {
 }
 
 export function sanitizePublicContent(config = {}) {
+  // 玻璃卡片透明度兜底（与网页端 resolveItemGlassCardOpacity → siteConfig.glassCardOpacity → 68 同口径）：
+  // 单卡没配过时用全局 siteConfig.glassCardOpacity，避免小程序按自身默认值渲染出不同透明度。
+  const rawGlassFallback = config?.siteConfig?.glassCardOpacity;
+  const glassFallback = (rawGlassFallback === '' || rawGlassFallback === null || rawGlassFallback === undefined || !Number.isFinite(Number(rawGlassFallback)))
+    ? 68
+    : Math.max(10, Math.min(90, Math.round(Number(rawGlassFallback))));
+  const withGlassOpacity = (item) => {
+    if (!item || item.cardStyle !== 'glass') return item;
+    const own = item.glassCardOpacity;
+    if (own !== '' && own !== null && own !== undefined) return item;
+    return { ...item, glassCardOpacity: glassFallback };
+  };
   const agents = asCollection(config.agents)
     .filter((item) => item?.published === true)
     .map((item) => {
       const publicItem = toPublicContentItem(item, AGENT_PUBLIC_FIELDS);
-      return publicItem ? {
+      return publicItem ? withGlassOpacity({
         ...publicItem,
         supportsImages: isNativePlatform(item.platform) || item.supportsImages === true,
-      } : null;
+      }) : null;
     })
     .filter(Boolean)
     .sort(bySortOrder);
   const workflows = asCollection(config.workflows)
     .filter((item) => item?.published === true)
-    .map((item) => toPublicContentItem(item, WORKFLOW_PUBLIC_FIELDS))
+    .map((item) => withGlassOpacity(toPublicContentItem(item, WORKFLOW_PUBLIC_FIELDS)))
     .filter(Boolean)
     .sort(bySortOrder);
   const publishedIds = new Set([...agents, ...workflows].map((item) => String(item.id)));

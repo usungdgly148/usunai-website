@@ -94,6 +94,33 @@ const wfLine = /const WORKFLOW_PUBLIC_FIELDS = \[([\s\S]*?)\];/.exec(api);
 ok('AGENT_PUBLIC_FIELDS 放行 maskOpacity', Boolean(agentLine && agentLine[1].includes("'maskOpacity'")));
 ok('WORKFLOW_PUBLIC_FIELDS 放行 maskOpacity', Boolean(wfLine && wfLine[1].includes("'maskOpacity'")));
 
+ok('AGENT_PUBLIC_FIELDS 放行 cardStyle/glassCardOpacity',
+  Boolean(agentLine && agentLine[1].includes("'cardStyle'") && agentLine[1].includes("'glassCardOpacity'")));
+ok('WORKFLOW_PUBLIC_FIELDS 放行 cardStyle/glassCardOpacity',
+  Boolean(wfLine && wfLine[1].includes("'cardStyle'") && wfLine[1].includes("'glassCardOpacity'")));
+
+// ── 6. 2026-12-30：玻璃卡片 + 分类内页背景与网页端对齐 ─────────────────────────
+ok('ContentItem 有 cardStyle/glassCardOpacity 字段',
+  /cardStyle\?:\s*'default'\s*\|\s*'glass'/.test(read(TYPES)) && /glassCardOpacity\?:\s*number/.test(read(TYPES)));
+ok('小程序卡片识别 glass 样式并挂 mini-content-card--glass',
+  card.includes("item.cardStyle === 'glass'") && card.includes('mini-content-card--glass'));
+ok('玻璃卡片背景按 glassCardOpacity 生成半透明白（与网页端同口径）',
+  /rgba\(255,255,255,\$\{resolveGlassCardOpacity\(item\.glassCardOpacity\) \/ 100\}\)/.test(card));
+const webGlassDefault = /export const GLASS_CARD_OPACITY_DEFAULT = (\d+)/.exec(read(WEB_GRADIENT));
+const miniGlassDefault = /const GLASS_CARD_OPACITY_DEFAULT = (\d+)/.exec(card);
+ok('玻璃卡片默认透明度两端一致', Boolean(webGlassDefault && miniGlassDefault && webGlassDefault[1] === miniGlassDefault[1]),
+  `网页 ${webGlassDefault && webGlassDefault[1]} / 小程序 ${miniGlassDefault && miniGlassDefault[1]}`);
+ok('玻璃卡片透明度有 10–90 夹紧', card.includes('GLASS_CARD_OPACITY_MIN = 10') && card.includes('GLASS_CARD_OPACITY_MAX = 90')
+  && card.includes('Math.max(GLASS_CARD_OPACITY_MIN, Math.min(GLASS_CARD_OPACITY_MAX, Math.round(n)))'));
+ok('分类内页背景 = 网页端 mesh-bg（#f4f7fb + 4 层 radial-gradient + fixed）',
+  /\.mini-home-page\.mini-category-page\s*\{[^}]*background-color:\s*#f4f7fb/.test(scss)
+  && /\.mini-home-page\.mini-category-page\s*\{[^}]*radial-gradient\(circle at 12% 18%, rgba\(168, 208, 255, \.55\)/.test(scss)
+  && /\.mini-home-page\.mini-category-page\s*\{[^}]*background-attachment:\s*fixed/.test(scss));
+ok('小卡片边框对齐网页（默认 #e2e8f0 / 玻璃白 0.65，2rpx≈1px）',
+  /\.mini-content-grid \.mini-content-card\s*\{[^}]*border:\s*2rpx solid #e2e8f0/.test(scss)
+  && /\.mini-content-grid \.mini-content-card--glass\s*\{[^}]*border:\s*2rpx solid rgba\(255, 255, 255, \.65\)/.test(scss)
+  && /\.mini-content-grid \.mini-content-card--glass\s*\{[^}]*box-shadow:\s*0 10rpx 28rpx rgba\(15, 23, 42, \.05\)/.test(scss));
+
 console.log(`\n===== ${pass} 通过 / ${fails.length} 失败 =====`);
 if (fails.length) {
   console.error('\n失败项：\n' + fails.map((f) => ' - ' + f).join('\n'));

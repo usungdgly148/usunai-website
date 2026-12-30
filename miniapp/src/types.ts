@@ -15,6 +15,10 @@ export interface ContentItem {
   gradientAngle?: number;
   /** 卡片白色蒙版浓度 0–100（后台「智能体/工作流设置」逐张配）；0 = 不蒙版，缺省 = 20 */
   maskOpacity?: number;
+  /** 卡片样式：default = 蒙版+渐变；glass = 玻璃卡片（与网页端 AgentCard 同一套取值） */
+  cardStyle?: 'default' | 'glass' | string;
+  /** 玻璃卡片背景白色不透明度 %（10–90，缺省 68；网页端同口径） */
+  glassCardOpacity?: number;
   tags?: string[];
   opening?: string;
   suggestedQuestions?: string[];

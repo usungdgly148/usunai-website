@@ -38,6 +38,24 @@ const CATEGORY_BACKGROUNDS: Record<string, string> = {
 const CARD_MASK_OPACITY_DEFAULT = 20;
 
 /**
+ * 玻璃卡片（后台「卡片样式快捷选择」= glass）：白色背景不透明度 %（10–90，默认 68）。
+ * ⚠️ 必须与网页端 `frontend/src/cardGradient.js` 的 GLASS_CARD_OPACITY_* 同口径。
+ */
+const GLASS_CARD_OPACITY_DEFAULT = 68;
+const GLASS_CARD_OPACITY_MIN = 10;
+const GLASS_CARD_OPACITY_MAX = 90;
+function resolveGlassCardOpacity(value: number | string | null | undefined): number {
+  if (value === null || value === undefined || value === '') return GLASS_CARD_OPACITY_DEFAULT;
+  if (typeof value !== 'number' && typeof value !== 'string') return GLASS_CARD_OPACITY_DEFAULT;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return GLASS_CARD_OPACITY_DEFAULT;
+  return Math.max(GLASS_CARD_OPACITY_MIN, Math.min(GLASS_CARD_OPACITY_MAX, Math.round(n)));
+}
+function isGlassCard(item: ContentItem): boolean {
+  return item.cardStyle === 'glass';
+}
+
+/**
  * 解析渐变角度。
  * 🔴 绝不写 `Number(x) || 30` —— 0° 是合法角度（后台预设里就有），0 是 falsy 会被悄悄换成 30°。
  *    这是网页端 2026-09-18 线上报障的根因，小程序这边此前一直带着同一个 bug。
@@ -151,14 +169,19 @@ export function ContentCard({ item, type, variant = 'cover', link }: {
    *   ⑤ 底行只保留「N 人在用」（左下角文字标签已按主人要求移除，两类卡一致）。
    */
   const themed = usesCategoryTheme(item);
-  const isDark = themed && item.category === 'private';
+  // 2026-12-30：后台选「玻璃卡片」的卡与网页端同款 —— 半透明乳白底（透明度读 glassCardOpacity）+ 白亮边 + 毛玻璃，
+  // 此时强制走浅色文字/图标（不再按 private 类目翻白），也不叠渐变/蒙版。
+  const glass = isGlassCard(item);
+  const isDark = !glass && themed && item.category === 'private';
   // 白蒙版只叠加、不替换：蒙版层写在渐变**前面**（CSS 多背景里前者在上层）。
   // 深色类目不压蒙版 —— 白蒙版会把深色卡提亮成灰，白字立刻掉对比度。
   const mask = isDark ? '' : maskOverlayCss(item.maskOpacity);
-  const surfaceBg = mask ? `${mask}, ${buildGradient(item)}` : buildGradient(item);
+  const surfaceBg = glass
+    ? `rgba(255,255,255,${resolveGlassCardOpacity(item.glassCardOpacity) / 100})`
+    : (mask ? `${mask}, ${buildGradient(item)}` : buildGradient(item));
 
   return <View
-    className={`card mini-content-card${isDark ? ' mini-content-card--dark' : ''}`}
+    className={`card mini-content-card${isDark ? ' mini-content-card--dark' : ''}${glass ? ' mini-content-card--glass' : ''}`}
     hoverClass='mini-content-card-hover'
     style={{ background: surfaceBg }}
     onClick={handleOpen}

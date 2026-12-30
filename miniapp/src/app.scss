@@ -281,6 +281,18 @@ button::after { border: 0; }
   padding: 24px 28px 178px;
   background: linear-gradient(180deg, var(--mini-page-grad-1) 0, var(--mini-page-grad-2) 100%);
 }
+/* 2026-12-30：分类内页背景对齐网页端 .mesh-bg —— #f4f7fb 底 + 4 层 radial-gradient 光斑，
+   用 background-attachment: fixed 与视口对齐（与网页端同一实现方式，而不是竖向线性渐变）。 */
+.mini-home-page.mini-category-page {
+  background-color: #f4f7fb;
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(168, 208, 255, .55), transparent 45%),
+    radial-gradient(circle at 48% 72%, rgba(255, 198, 178, .50), transparent 48%),
+    radial-gradient(circle at 85% 25%, rgba(196, 235, 255, .48), transparent 45%),
+    radial-gradient(circle at 22% 88%, rgba(214, 196, 255, .42), transparent 42%);
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
 .mini-home-topbar, .mini-page-topbar { display: flex; align-items: center; justify-content: space-between; }
 .mini-home-topbar { min-height: 74px; }
 .mini-home-brand { gap: 14px; margin: 0; }
@@ -358,10 +370,18 @@ button::after { border: 0; }
   margin-bottom: 0;
   padding: 20px;
   overflow: hidden;
-  border: 1px solid rgba(16, 31, 56, .08);
+  border: 2rpx solid #e2e8f0;
   border-radius: 24px;
   background: var(--mini-surface);
   box-shadow: 0 8px 20px rgba(47, 78, 135, .06);
+}
+/* 玻璃卡片（后台卡片样式 = glass，与网页端 .glass-card 同款）：
+   背景 rgba(255,255,255,opacity) 由组件内联 style 给；这里负责 1px（2rpx）白亮边、淡阴影与毛玻璃。 */
+.mini-content-grid .mini-content-card--glass {
+  border: 2rpx solid rgba(255, 255, 255, .65);
+  box-shadow: 0 10rpx 28rpx rgba(15, 23, 42, .05);
+  -webkit-backdrop-filter: blur(22rpx) saturate(125%);
+  backdrop-filter: blur(22rpx) saturate(125%);
 }
 .mini-content-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 /* 图标块：半透明白片 + 1px 白色内描边（卡片本身已是渐变，图标块再用同色就看不见形状了） */
