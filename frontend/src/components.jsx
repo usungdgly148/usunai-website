@@ -38,7 +38,7 @@ export function Logo({ className = '', collapsed = false }) {
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ meshBackground = false } = {}) {
   const location = useLocation();
   const navigate = useNavigate();
   const { sidebarOpen, setSidebarOpen, sortedCategories, agents, workflows, categoryGroups, refreshAllConfig } = useStore();
@@ -96,7 +96,7 @@ export function Sidebar() {
       {sidebarOpen && (
         <div className="overlay-fade fixed inset-0 z-40 bg-black/30 md:hidden" onClick={() => setSidebarOpen(false)} />
       )}
-      <aside className={`fixed left-0 top-0 h-screen w-[280px] max-w-[85vw] bg-[#f0f4f9] flex flex-col z-50 transition-transform duration-300 md:w-1/4 md:max-w-[320px] md:min-w-[240px] md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`fixed left-0 top-0 h-screen w-[280px] max-w-[85vw] ${meshBackground ? 'mesh-bg' : 'bg-[#f0f4f9]'} flex flex-col z-50 transition-transform duration-300 md:w-1/4 md:max-w-[320px] md:min-w-[240px] md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="h-20 flex items-center px-5 gap-3">
           {/* 桌面端装饰性汉堡 */}
           <button className="hidden md:flex w-10 h-10 rounded-full flex items-center justify-center text-slate-700 hover:bg-slate-200/50 transition">
@@ -277,7 +277,7 @@ export function Header() {
   };
 
   return (
-    <header className={`sticky top-0 z-30 h-16 ${meshCategory ? 'bg-[#f4f7fb]/80' : 'bg-[#f0f4f9]/80'} backdrop-blur-md border-b border-slate-200/60 flex items-center justify-between px-4 md:px-6 gap-3`}>
+    <header className={`sticky top-0 z-30 h-16 ${meshCategory ? 'bg-transparent' : 'bg-[#f0f4f9]/80'} backdrop-blur-md border-b border-slate-200/60 flex items-center justify-between px-4 md:px-6 gap-3`}>
       <div className="flex items-center gap-3 md:gap-4 shrink-0">
         {!isInternal && (
           <button onClick={() => setSidebarOpen(true)} className="md:hidden w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">

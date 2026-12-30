@@ -122,6 +122,8 @@ assert.ok(/\.glass-card\s*\{[^}]*box-shadow:\s*0 10px 28px rgba\(15,\s*23,\s*42,
   '.glass-card 阴影必须与配置一致');
 assert.ok(/\.mesh-bg\s*\{[^}]*background-color:\s*#f4f7fb/.test(indexCss),
   'index.css 必须定义 .mesh-bg（分类视图背景）');
+assert.ok(/\.mesh-bg\s*\{[^}]*background-attachment:\s*fixed/.test(indexCss),
+  '.mesh-bg 必须 fixed 定位，保证页面根容器/侧栏/右侧列多层绘制时无缝对齐');
 
 // ── ⑦ 源码契约：三个消费方都必须共用同一个实现（不许再内联一份）──────────────
 const read = (rel) => fs.readFileSync(path.join(FRONTEND_SRC, rel), 'utf8');
