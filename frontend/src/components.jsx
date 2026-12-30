@@ -86,9 +86,11 @@ export function Sidebar({ meshBackground = false } = {}) {
   const homeItemClass = (active) =>
     `group flex items-center gap-4 px-5 py-3.5 rounded-full text-[15px] font-medium transition-all duration-200 ease-out hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'bg-brand-50 text-brand-700 font-semibold' : 'text-slate-700 hover:bg-slate-200/50 hover:text-brand-700'}`;
 
-  // 选中态与首页项同款：浅橙 tonal 胶囊（bg-brand-50 + text-brand-700，无描边），图标继承 currentColor
+  // 2026-12-30：分类胶囊状态样式迁到 index.css 的 .sidebar-capsule（Hover=轻盈玻璃浮层 / Active=高透玻璃条），
+  // 那里统一承载背景、1px 高光边框、弥散投影、图标微光与 180ms ease-out 过渡；
+  // 这里只保留布局、字号与状态语义类（is-active），不改尺寸/点击区域。
   const subItemClass = (active) =>
-    `group flex items-center gap-3 px-5 py-2.5 rounded-full text-[14px] font-medium transition-all duration-200 ease-out hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'bg-brand-50 text-brand-700 font-semibold' : 'text-slate-600 hover:bg-slate-200/50 hover:text-brand-700'}`;
+    `group sidebar-capsule flex items-center gap-3 px-5 py-2.5 rounded-full text-[14px] font-medium hover:translate-x-1 active:scale-[0.98] motion-reduce:hover:translate-x-0 motion-reduce:active:scale-100 ${active ? 'is-active font-semibold' : 'text-slate-600 hover:text-slate-800'}`;
 
   return (
     <>

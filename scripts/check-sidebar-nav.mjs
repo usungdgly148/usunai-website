@@ -51,8 +51,7 @@ ok('子项用 rounded-full（胶囊）', Boolean(subBody && subBody.includes('ro
 // 2) 子项不得再残留圆角矩形的 rounded-xl
 ok('子项不再使用 rounded-xl（旧圆角矩形）', Boolean(subBody && !subBody.includes('rounded-xl')));
 
-// 3) 选中态 = 浅橙 tonal 胶囊（2026-11-18 主人要求：参考「算力充值」按钮的强度，从实心橙降级）
-//    旧规则（2026-11-03 实心橙 bg-brand-600 + 白字）已废弃，这里反向断言它不许回来。
+// 3a) 首页项（不属分类胶囊）：选中态仍是浅橙 tonal 胶囊（2026-11-18 主人要求，从实心橙降级）
 const activeBranch = (body) => {
   const m = /\$\{active \?\s*([^:]*?)\s*:\s*/.exec(body || '');
   return m ? m[1] : '';
@@ -60,21 +59,41 @@ const activeBranch = (body) => {
 const homeActive = activeBranch(homeBody);
 const subActive = activeBranch(subBody);
 ok('首页选中态用浅橙底 bg-brand-50', homeActive.includes('bg-brand-50'), homeActive.trim());
-ok('子项选中态用浅橙底 bg-brand-50', subActive.includes('bg-brand-50'), subActive.trim());
 ok('首页选中态文字/图标为 brand-700 深橙', homeActive.includes('text-brand-700'));
-ok('子项选中态文字/图标为 brand-700 深橙', subActive.includes('text-brand-700'));
 // 选中态**不画描边**（2026-11-18 主人二次指定：胶囊只要底色 + 字色 + 字重，不要框）
 ok('首页选中态无描边环（ring-*）', !/\bring-/.test(homeActive), homeActive.trim());
-ok('子项选中态无描边环（ring-*）', !/\bring-/.test(subActive));
-ok('选中态不用 border（既避免文字位移，也避免胶囊多一圈框）',
-  !homeActive.includes('border-') && !subActive.includes('border-'));
+ok('首页选中态不用 border', !homeActive.includes('border-'));
 // 实心橙 + 白字是已否决的旧方案，不许回归
-ok('选中态不再用实心橙 bg-brand-600', !homeActive.includes('bg-brand-600') && !subActive.includes('bg-brand-600'));
-ok('选中态不再用白字 text-white（实心橙已废弃）',
-  !homeActive.includes('text-white') && !subActive.includes('text-white'));
-// 选中分支若带 hover:text-brand-700，悬停时深橙字压在深橙底上等于消失（伪类权重高于普通 text-*）
-ok('选中分支内无 hover 文字色（防悬停对比度塌陷）',
-  !homeActive.includes('hover:text-') && !subActive.includes('hover:text-'));
+ok('首页选中态不再用实心橙 bg-brand-600', !homeActive.includes('bg-brand-600'));
+ok('首页选中态不再用白字 text-white', !homeActive.includes('text-white'));
+// 选中分支若带 hover:text-brand-700，悬停时深橙字压在深橙底上等于消失
+ok('首页选中分支内无 hover 文字色（防悬停对比度塌陷）', !homeActive.includes('hover:text-'));
+
+// 3b) 分类胶囊（2026-12-30 主人指定）：Hover=轻盈玻璃浮层 / Active=高透玻璃条，样式在 index.css 的 .sidebar-capsule
+const css = fs.readFileSync(path.join(ROOT, 'frontend', 'src', 'index.css'), 'utf8');
+const capsuleBlock = /\.sidebar-capsule\s*\{[^}]*\}/.exec(css)?.[0] || '';
+const hoverBlock = /\.sidebar-capsule:not\(\.is-active\):hover\s*\{[^}]*\}/.exec(css)?.[0] || '';
+const activeBlock = /\.sidebar-capsule\.is-active\s*\{[^}]*\}/.exec(css)?.[0] || '';
+ok('分类胶囊使用 .sidebar-capsule 唯一实现', subBody.includes('sidebar-capsule'), subBody.trim());
+ok('分类胶囊选中态用 is-active 语义类（无 bg-brand-50 旧选中底）',
+  subActive.includes('is-active') && !subActive.includes('bg-brand-50'), subActive.trim());
+ok('分类胶囊选中态字重加粗（font-semibold）', subActive.includes('font-semibold'));
+ok('分类胶囊选中态不再用旧橙色字 text-brand-700', !subActive.includes('text-brand-700'));
+ok('分类胶囊无 ring/border 工具类（边框由 .sidebar-capsule 的 1px 高光承担）',
+  !/\bring-/.test(subActive) && !subActive.includes('border-'));
+ok('分类胶囊默认态无底色/阴影（布局与默认态不变）',
+  Boolean(capsuleBlock) && !/background(-color)?\s*:/.test(capsuleBlock) && !/box-shadow\s*:/.test(capsuleBlock), capsuleBlock.trim());
+ok('分类胶囊状态过渡为 180ms ease-out（背景+阴影）',
+  /transition:[^;]*background-color\s+180ms\s+ease-out/.test(capsuleBlock) && /box-shadow\s+180ms\s+ease-out/.test(capsuleBlock));
+ok('Hover 态为极浅半透明乳白玻璃底', /background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.3[0-9]\)/.test(hoverBlock), hoverBlock.match(/background-color:[^;]*/)?.[0] || '');
+ok('Hover 态有 1px 亮边 + 柔和阴影', /border-color:\s*rgba\(255,\s*255,\s*255,\s*0\.[67]/.test(hoverBlock) && /box-shadow:/.test(hoverBlock));
+ok('Hover 态图标带淡紫微光', /\.sidebar-capsule:not\(\.is-active\):hover svg\s*\{[^}]*drop-shadow\([^)]*167,\s*139,\s*250/.test(css));
+ok('Active 态为约 85% 乳白玻璃', /background-color:\s*rgba\(255,\s*255,\s*255,\s*0\.85\)/.test(activeBlock), activeBlock.match(/background-color:[^;]*/)?.[0] || '');
+ok('Active 态四周 1px 细高光且顶部略亮', /inset 0 1px 0 rgba\(255,\s*255,\s*255,\s*0\.9/.test(activeBlock) && /inset 0 0 0 1px rgba\(255,\s*255,\s*255/.test(activeBlock));
+ok('Active 态有极轻弥散投影', /0 4px 14px rgba\(15,\s*23,\s*42,\s*0\.08\)/.test(activeBlock));
+ok('Active 态文字为深石板蓝灰 #0F172A', /color:\s*#0F172A/i.test(activeBlock));
+ok('Active 态图标带微光', /\.sidebar-capsule\.is-active svg\s*\{[^}]*drop-shadow\([^)]*167,\s*139,\s*250/.test(css));
+ok('Hover 深灰字色（不回到橙色 hover）', subBody.includes('hover:text-slate-800') && !subBody.includes('hover:text-brand-700'), subBody.trim());
 
 // 4) 左侧深蓝竖线彻底移除：整文件不允许出现 ::before 竖线条实现
 ok('components.jsx 内不存在左侧竖线实现（before:absolute before:left-0）',
